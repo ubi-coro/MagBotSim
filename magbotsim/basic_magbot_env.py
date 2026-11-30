@@ -172,6 +172,7 @@ class BasicMagBotEnv:
     """
 
     metadata = {'render_modes': ['human', 'rgb_array'], 'render_fps': 60}
+    _ALL_PAIRS_MAX_MOVERS = 8
 
     def __init__(
         self,
@@ -440,7 +441,11 @@ class BasicMagBotEnv:
                 # Per-mover half-extents, shape (num_movers, 2).
                 _max_interaction_dist = 2.0 * float(np.max(np.hypot(adjusted_c_size[:, 0], adjusted_c_size[:, 1])))
 
-        i_idx, j_idx = self._build_spatial_pairs(qpos, _max_interaction_dist)
+        if num_movers <= self._ALL_PAIRS_MAX_MOVERS:
+            # all pairs are cheaper than the spatial hash's set-up for a few movers
+            i_idx, j_idx = np.triu_indices(num_movers, k=1)
+        else:
+            i_idx, j_idx = self._build_spatial_pairs(qpos, _max_interaction_dist)
 
         if len(i_idx) == 0:
             return np.bool_(False)
