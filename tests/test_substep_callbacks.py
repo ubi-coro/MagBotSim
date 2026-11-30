@@ -2,6 +2,17 @@ import numpy as np
 import pytest
 
 from magbotsim import BasicMagBotEnv
+from magbotsim.rl_envs.object_manipulation.pushing.state_based_global_pushing_env import StateBasedGlobalPushingEnv
+
+def test_impedance_controller_leaves_mujoco_data_unchanged():
+    env = StateBasedGlobalPushingEnv(num_movers=2)
+    env.reset(seed=0)
+    xpos = env.data.xpos.copy()
+    for c in env.impedance_controllers:
+        c.update(env.model, env.data, env.data.xpos[c.mover_body_id].copy(), np.array([1.0, 0, 0, 0]))
+    np.testing.assert_array_equal(env.data.xpos, xpos)
+    env.close()
+
 
 @pytest.mark.parametrize('shape, size', [('circle', 0.11), ('box', np.array([0.08, 0.08]))])
 def test_mover_collision_all_pairs_equals_spatial_hash(shape, size):

@@ -223,7 +223,7 @@ class MoverImpedanceController:
         jac = jac[:, self.mover_dofadr : self.mover_dofadr + self.mover_dofnum]
 
         # get Cartesian position and orientation of the mover
-        xpos = data.xpos[self.mover_body_id, :]
+        xpos = data.xpos[self.mover_body_id, :].copy()  # copy so the next line must not modify data.xpos
         xpos[2] -= self.mover_half_height
         xmat = data.xmat[self.mover_body_id, :].reshape(3, 3)
 
