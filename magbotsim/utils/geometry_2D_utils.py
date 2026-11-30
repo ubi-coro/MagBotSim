@@ -68,6 +68,10 @@ def check_line_segments_intersect(p1: np.ndarray, p2: np.ndarray, q1: np.ndarray
     return ls_intersect
 
 
+_VERTEX_SIGNS_X = np.array([-1.0, -1.0, 1.0, 1.0])  # get_2D_rect_vertices: v0=(-hx,-hy), v1=(-hx,+hy), ...
+_VERTEX_SIGNS_Y = np.array([-1.0, 1.0, 1.0, -1.0])
+
+
 def get_2D_rect_vertices(qpos: np.ndarray, size: np.ndarray) -> np.ndarray:
     """Get the (x,y) coordinates of the vertices of rectangles w.r.t. the base frame. This function is vectorized and can calculate the
     vertices of multiple rectangles.
@@ -96,14 +100,14 @@ def get_2D_rect_vertices(qpos: np.ndarray, size: np.ndarray) -> np.ndarray:
 
     # Local-frame coordinates of the four vertices:
     #   v0=(-hx,-hy), v1=(-hx,+hy), v2=(+hx,+hy), v3=(+hx,-hy)
-    lx = np.column_stack([-hx, -hx, hx, hx])  # (n, 4)
-    ly = np.column_stack([-hy, hy, hy, -hy])  # (n, 4)
+    lx = hx[:, None] * _VERTEX_SIGNS_X  # (n, 4)
+    ly = hy[:, None] * _VERTEX_SIGNS_Y  # (n, 4)
 
     # Apply 2D rotation and translate to world frame
-    vx = cos_t[:, None] * lx - sin_t[:, None] * ly + qpos[:, 0:1]  # (n, 4)
-    vy = sin_t[:, None] * lx + cos_t[:, None] * ly + qpos[:, 1:2]  # (n, 4)
-
-    return np.stack([vx, vy], axis=1)  # (n, 2, 4)
+    vertices = np.empty((num_rectangles, 2, 4))
+    vertices[:, 0, :] = cos_t[:, None] * lx - sin_t[:, None] * ly + qpos[:, 0:1]  # x (n, 4)
+    vertices[:, 1, :] = sin_t[:, None] * lx + cos_t[:, None] * ly + qpos[:, 1:2]  # y (n, 4)
+    return vertices
 
 
 def check_rectangles_intersect(
