@@ -6,7 +6,6 @@ import numpy as np
 import mujoco
 from mujoco import MjModel, MjData
 from magbotsim.utils import mujoco_utils
-from scipy.spatial.transform import Rotation as R
 
 
 class MoverImpedanceController:
@@ -231,8 +230,8 @@ class MoverImpedanceController:
         # position error
         error[:3, 0] = pos_d - xpos
         # orientation error
-        r_mat = R.from_matrix(xmat.T @ xmat_d)
-        rot_vec = r_mat.as_rotvec()
+        rot_vec = np.zeros(3)  # rotation vector of xmat.T @ xmat_d (in the mover frame)
+        mujoco.mju_subQuat(rot_vec, quat_d, data.xquat[self.mover_body_id, :])
         error[-3:, :] = xmat @ rot_vec.reshape((3, 1))  # ee frame orientation -> base frame orientation
 
         # compute controls
