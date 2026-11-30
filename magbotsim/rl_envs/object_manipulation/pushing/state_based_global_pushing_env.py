@@ -1459,23 +1459,24 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             next_derivs = next_derivs.reshape((1, -1))
         assert current_values.shape == next_derivs.shape
 
-        next_values = np.zeros((current_values.shape[0], next_derivs.shape[1]))
-        next_derivs_new = np.zeros((current_values.shape[0], next_derivs.shape[1]))
-
         next_values_tmp = self.cycle_time * next_derivs + current_values
 
         norm_next_values_tmp = np.linalg.norm(next_values_tmp, ord=2, axis=1)
         mask_norm = norm_next_values_tmp >= max_value
+        if not mask_norm.any():  # fast path: no limit reached
+            return next_values_tmp.astype(np.float64), next_derivs.astype(np.float64)
+
+        next_values = np.zeros((current_values.shape[0], next_derivs.shape[1]))
+        next_derivs_new = np.zeros((current_values.shape[0], next_derivs.shape[1]))
 
         next_values[np.bitwise_not(mask_norm), :] = next_values_tmp[np.bitwise_not(mask_norm), :]
         next_derivs_new[np.bitwise_not(mask_norm), :] = next_derivs[np.bitwise_not(mask_norm), :]
 
-        if mask_norm.any():
-            next_values[mask_norm] = max_value * np.divide(
-                next_values_tmp[mask_norm],
-                np.broadcast_to(norm_next_values_tmp[mask_norm, np.newaxis], (np.sum(mask_norm), next_derivs.shape[1])),
-            )
-            next_derivs_new[mask_norm] = (next_values[mask_norm] - current_values[mask_norm]) / self.cycle_time
+        next_values[mask_norm] = max_value * np.divide(
+            next_values_tmp[mask_norm],
+            np.broadcast_to(norm_next_values_tmp[mask_norm, np.newaxis], (np.sum(mask_norm), next_derivs.shape[1])),
+        )
+        next_derivs_new[mask_norm] = (next_values[mask_norm] - current_values[mask_norm]) / self.cycle_time
 
         return next_values, next_derivs_new
 
