@@ -84,6 +84,7 @@ class StateBasedPushTEnv(StateBasedGlobalPushingEnv):
         MuJoCo WindowViewer with custom overlays is used.
     :param use_profile_frame: whether to add the collision-enabled profile frame, defaults to False
     :param precision_bonus: see :class:`StateBasedGlobalPushingEnv`, defaults to 0.0 (off)
+    :param object_centric_obs: see :class:`StateBasedGlobalPushingEnv`, defaults to False
     """
 
     def __init__(
@@ -119,6 +120,7 @@ class StateBasedPushTEnv(StateBasedGlobalPushingEnv):
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=num_movers,
@@ -154,6 +156,7 @@ class StateBasedPushTEnv(StateBasedGlobalPushingEnv):
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 

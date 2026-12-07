@@ -12,6 +12,7 @@ import numpy as np
 import shapely
 import shapely.geometry as sg
 from gymnasium import logger
+from shapely.ops import nearest_points
 
 from magbotsim import BasicMagBotSingleAgentEnv, MoverImpedanceController
 from magbotsim.utils import benchmark_utils, mujoco_utils
@@ -37,6 +38,10 @@ DEFAULT_OBJECT_RANGES = {
     'mass': (0.3, 0.3),  # [kg]
 }
 PRECISION_RAMP_START = 0.8  # coverage at which the precision bonus starts
+RAY_DIRECTIONS = np.round(np.stack([np.cos(np.arange(8) * np.pi / 4), np.sin(np.arange(8) * np.pi / 4)], -1), 12)
+RAY_MAX = 1.0  # [m]
+RAY_SCALE = 0.2  # [m] observed: tanh(free distance / RAY_SCALE)
+GAP_SCALE = 0.02  # [m] observed: tanh(gap / GAP_SCALE)
 
 
 class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
@@ -122,6 +127,15 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
     :param precision_bonus: an extra reward for precise poses (only if ``learn_pose=True`` and ``use_sparse_pose_reward=False``),
         defaults to 0.0 (off). Without a collision, the reward increases linearly from 0 at coverage 0.8 to ``precision_bonus`` at
         ``min_coverage``, plus another ``precision_bonus`` at coverage >= ``min_coverage``.
+    :param object_centric_obs: whether the observation describes the object, its goal and each mover in the object's frame instead of
+        the movers' positions and velocities, defaults to False. The observation then contains, scaled to about [-1, 1], the object's
+        (sin(yaw), cos(yaw)), yaw rate and velocity (object frame); the goal position (object frame), (sin, cos) of the yaw error,
+        the distance to the goal, the absolute yaw error and the coverage; the free distance to the walls from the object's
+        position in 8 directions; then per mover: its velocity, position (object frame) and distance to the object's position, the
+        gap between its collision shape and the object, the object's nearest outline point (object frame), and the free distance
+        of its collision shape in 8 directions. Requires ``learn_pose=True``, ``learn_jerk=False`` and
+        ``learn_mover_c_rotation=False``. Note: the goal features are computed from ``desired_goal``, so they must be recomputed
+        if a transition is relabelled with another goal (hindsight experience replay).
     """
 
     def __init__(
@@ -159,6 +173,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         self.num_movers = num_movers
         self.learn_jerk = learn_jerk
@@ -166,8 +181,10 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.learn_mover_c_rotation = learn_mover_c_rotation
         self.early_termination_steps = early_termination_steps
         self.precision_bonus = precision_bonus
+        self.object_centric_obs = object_centric_obs
         assert precision_bonus >= 0
         assert not precision_bonus or (learn_pose and not use_sparse_pose_reward and min_coverage > PRECISION_RAMP_START)
+        assert not object_centric_obs or (learn_pose and not (learn_jerk or learn_mover_c_rotation))
 
         # tile configuration
         if layout_tiles is None:
@@ -200,6 +217,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self._episode_goal_poly: sg.Polygon | sg.MultiPolygon | None = None
         self._episode_desired_goal: np.ndarray | None = None
         self._episode_object_geoms: np.ndarray | None = None
+        self._episode_outline: sg.Polygon | sg.MultiPolygon | None = None  # object_centric_obs: the object's outline
 
         self.object_sliding_friction = object_sliding_friction
         self.object_torsional_friction = object_torsional_friction
@@ -295,7 +313,9 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                     low=-np.inf,
                     high=np.inf,
                     shape=(
-                        self.num_movers
+                        (20 + 16 * self.num_movers)
+                        if self.object_centric_obs
+                        else self.num_movers
                         * (((2 + int(self.learn_jerk)) * (2 + int(self.learn_mover_c_rotation))) + int(self.learn_mover_c_rotation)),
                     ),
                     dtype=np.float64,
@@ -400,7 +420,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
         # object
         object_joint_name = mujoco_utils.get_mujoco_type_names(self.model, obj_type='joint', name_pattern='object')[0]
-        self.object_joint_qpos_adr, _, self.object_joint_qpos_ndim, _ = mujoco_utils.get_joint_addrs_and_ndims(
+        self.object_joint_qpos_adr, self.object_joint_qvel_adr, self.object_joint_qpos_ndim, _ = mujoco_utils.get_joint_addrs_and_ndims(
             self.model, object_joint_name
         )
 
@@ -825,7 +845,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         # reload model with new start pos and goal pos
         self.reload_model(mover_start_xy_pos=start_qpos[:, :2])
 
-        if self.learn_pose:
+        if self.learn_pose or self.object_centric_obs:
             episode_geoms = self._geoms(name='object')
             self._episode_object_geoms = episode_geoms.copy()
             self._episode_base_poly = sg.MultiPolygon(
@@ -842,6 +862,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                 ]
             )
             self._episode_goal_poly = self._pose_poly(self._episode_base_poly, self._episode_desired_goal)
+            self._episode_outline = shapely.unary_union(self._episode_base_poly)  # one polygon: no inner edges
 
         # reset mover control vars
         self._last_raw_yaw = None
@@ -1308,12 +1329,12 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         # achieved goal
         object_qpos = self.data.qpos[self.object_joint_qpos_adr : self.object_joint_qpos_adr + self.object_joint_qpos_ndim]
         achieved_goal = object_qpos[:2] + self.rng_noise.normal(loc=0.0, scale=self.object_noise_xy_pos, size=2)
+        object_yaw = np.squeeze(self._get_yaw_from_qpos(qpos=object_qpos))
 
         # desired goal
         desired_goal = self.object_xy_goal_pos.copy()
 
         if self.learn_pose:
-            object_yaw = np.squeeze(self._get_yaw_from_qpos(qpos=object_qpos))
             achieved_goal = np.append(
                 achieved_goal,
                 [
@@ -1324,6 +1345,9 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
             desired_goal = np.append(desired_goal, [np.sin(self.object_goal_yaw), np.cos(self.object_goal_yaw)])
 
+        if self.object_centric_obs:
+            observation = self._object_centric_observation(mover_pos, mover_velos, achieved_goal, desired_goal)
+
         return OrderedDict(
             [
                 ('observation', observation.flatten()),
@@ -1331,6 +1355,96 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                 ('desired_goal', desired_goal),
             ]
         )
+
+    def _object_centric_observation(
+        self, mover_pos: np.ndarray, mover_vel: np.ndarray, achieved_goal: np.ndarray, desired_goal: np.ndarray
+    ) -> np.ndarray:
+        """The observation if ``object_centric_obs=True`` (see the class docstring).
+
+        :param mover_pos: the movers' (x,y)-positions. Shape: (num_movers,2)
+        :param mover_vel: the movers' (x,y)-velocities. Shape: (num_movers,2)
+        :param achieved_goal: the object's pose [x, y, sin(yaw), cos(yaw)]. Shape: (4,)
+        :param desired_goal: the goal pose [x, y, sin(yaw), cos(yaw)]. Shape: (4,)
+        :return: the observation. Shape: (20 + 16 * num_movers,)
+        """
+        object_xy, object_yaw = achieved_goal[:2], np.arctan2(achieved_goal[2], achieved_goal[3])
+        s, c = np.sin(object_yaw), np.cos(object_yaw)
+
+        def to_object(v: np.ndarray) -> np.ndarray:
+            return np.array([c * v[0] + s * v[1], -s * v[0] + c * v[1]])
+
+        object_vel = self.data.qvel[self.object_joint_qvel_adr : self.object_joint_qvel_adr + 6]  # linear (world), angular
+        outline = shapely.affinity.translate(
+            shapely.affinity.rotate(self._episode_outline, object_yaw, origin=(0, 0), use_radians=True), *object_xy
+        )
+        c_size = np.reshape(self.c_size, (-1, 1 if self.c_shape == 'circle' else 2))
+        half_sizes = np.broadcast_to(c_size, (self.num_movers, 2)) + self.c_size_offset_wall
+
+        parts = [
+            [s, c, object_vel[5]],
+            to_object(object_vel[:2]) / 0.3,
+            self._goal_features(achieved_goal[None], desired_goal[None])[0],
+            self._rays(object_xy, 0.0),
+        ]
+        for xy, half_size, vel in zip(mover_pos, half_sizes, mover_vel, strict=True):
+            shape = sg.Point(xy).buffer(half_size[0]) if self.c_shape == 'circle' else sg.box(*(xy - half_size), *(xy + half_size))
+            nearest = nearest_points(outline.boundary, sg.Point(xy))[0]
+            in_object = to_object(xy - object_xy)
+            parts += [
+                vel / 0.5,
+                in_object / 0.15,
+                [np.linalg.norm(in_object) / 0.15 - 1],
+                [np.tanh(outline.distance(shape) / GAP_SCALE)],  # 0 while they overlap
+                to_object(np.array([nearest.x, nearest.y]) - object_xy) / 0.05,
+                self._rays(xy, half_size),
+            ]
+        return np.concatenate(parts)
+
+    def _goal_features(self, achieved_goal: np.ndarray, desired_goal: np.ndarray) -> np.ndarray:
+        """The goal features of the observation if ``object_centric_obs=True`` (entries 5-11): the goal position (object frame),
+        (sin, cos) of the yaw error, the distance to the goal, the absolute yaw error and the coverage, scaled.
+
+        :param achieved_goal: the object's poses [x, y, sin(yaw), cos(yaw)]. Shape: (batch_size,4)
+        :param desired_goal: the goal poses [x, y, sin(yaw), cos(yaw)]. Shape: (batch_size,4)
+        :return: the goal features. Shape: (batch_size,7)
+        """
+        yaw = np.arctan2(achieved_goal[:, 2], achieved_goal[:, 3])
+        s, c = np.sin(yaw), np.cos(yaw)
+        offset = desired_goal[:, :2] - achieved_goal[:, :2]
+        goal_in_object = np.stack([c * offset[:, 0] + s * offset[:, 1], -s * offset[:, 0] + c * offset[:, 1]], -1)
+        goal_s, goal_c = (desired_goal[:, 2:4] / np.linalg.norm(desired_goal[:, 2:4], axis=1, keepdims=True)).T
+        yaw_error = np.stack([goal_s * c - goal_c * s, goal_c * c + goal_s * s], -1)  # sin, cos of (goal yaw - object yaw)
+        geoms = np.broadcast_to(self._episode_object_geoms, (len(achieved_goal), *self._episode_object_geoms.shape))
+        coverage = self._object_coverage(achieved_goal, desired_goal, geoms)
+        return np.concatenate(
+            [
+                goal_in_object / 0.15,
+                yaw_error,
+                np.linalg.norm(goal_in_object, axis=1, keepdims=True) / 0.15 - 1,
+                np.abs(np.arctan2(yaw_error[:, :1], yaw_error[:, 1:])) / 1.5 - 1,
+                coverage[:, None] / 0.5 - 1,
+            ],
+            axis=1,
+        )
+
+    def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
+        """How far an axis-aligned box (a point if ``half_size=0``) at ``xy`` can move in each of the ``RAY_DIRECTIONS`` and stay on
+        the tiles, as (tanh(distance / RAY_SCALE) - 0.5) / 0.5. Exact: the box leaves the tiles where its center enters a missing
+        tile, grown by ``half_size``.
+
+        :param xy: the box's center. Shape: (2,)
+        :param half_size: the box's (x,y) half-sizes, shape (2,), or a float
+        :return: the free distances, scaled. Shape: (8,)
+        """
+        pitch = 2 * self.tile_size[:2]
+        origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
+        missing = np.argwhere(np.pad(self.layout_tiles, 1) == 0) - 1  # including a ring around the layout
+        lo, hi = origin + missing * pitch - half_size, origin + (missing + 1) * pitch + half_size
+        u = np.where(np.abs(RAY_DIRECTIONS) < 1e-12, 1e-12, RAY_DIRECTIONS)[:, None, :]
+        t1, t2 = (lo - xy) / u, (hi - xy) / u  # (8, num missing, 2)
+        enter, leave = np.minimum(t1, t2).max(-1), np.maximum(t1, t2).min(-1)
+        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), RAY_MAX).min(-1).clip(max=RAY_MAX)
+        return (np.tanh(dist / RAY_SCALE) - 0.5) / 0.5
 
     def _get_yaw_from_qpos(self, qpos: np.ndarray) -> np.ndarray:
         """Caluclate the yaw from a given qpos.
