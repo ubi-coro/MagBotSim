@@ -167,9 +167,8 @@ class BasicMagBotEnv:
     :param rotation_points: a numpy array of shape (num_points,2) containing the (x,y) positions at which a full 360° rotation of a
         mover is possible, or None; defaults to None. These points are used by ``check_mover_rotation()`` and ``full_rotation_possible()``
         to model rotation limitations of a MagLev system. If set to None, the rotation points of the
-        APS4322-0000-0000 (240mm tiles Beckhoff XPlanar) are configured for rotation limit checking. The points can also be changed
-        later using the ``rotation_points`` attribute. Note that rotation points are always set, but the check is only executed, if
-        ``check_mover_rotation()`` is called in a custom environment.
+        APS4322-0000-0000 (240mm tiles Beckhoff XPlanar) are configured for rotation limit checking. Note that rotation points are always
+        set, but the check is only executed, if ``check_mover_rotation()`` is called in a custom environment.
     """
 
     metadata = {'render_modes': ['human', 'rgb_array'], 'render_fps': 60}
@@ -252,9 +251,9 @@ class BasicMagBotEnv:
             assert rotation_points.ndim == 2 and rotation_points.shape[1] == 2, (
                 f'rotation_points must be a numpy array of shape (num_points,2), got shape {rotation_points.shape}.'
             )
-            self.rotation_points = rotation_points
+            self._rotation_points = rotation_points
         else:
-            self.rotation_points = self.get_default_tile_rotation_points()
+            self._rotation_points = self.get_default_tile_rotation_points()
 
         # mover configuration
         self.num_movers = num_movers
@@ -698,6 +697,40 @@ class BasicMagBotEnv:
         # without rotation points, np.any over the empty axis returns False for all positions
         return np.any(dist_sq <= tol**2, axis=1)
 
+    def get_default_tile_rotation_points(self) -> np.ndarray:
+        """Return the default rotation points (see ``rotation_points``), which model one possible rotation limitation of a MagLev
+        system: a full 360° rotation of a mover is only possible at the center, the four corners, and the four edge midpoints of a
+        tile, and only if the mover fully covers existing tiles there. A rotation point must be surrounded by tiles, i.e. points at
+        the border of the tile layout or next to an absent tile are no rotation points.
+        This assumes that the rotating mover does not reach beyond the tiles touching the point, which holds for
+        movers whose half-diagonal is smaller than half a tile.
+
+        :return: a numpy array of shape (num_points,2) containing the (x,y) positions of the rotation points
+        """
+        # Candidate points form a grid spaced half a tile apart: the point with index (m, n) is located at
+        # (m * tile_size[0], n * tile_size[1]) relative to the upper left corner of the tile layout, and tile (i, j) touches
+        # the points with indices m in [2i, 2i+2] and n in [2j, 2j+2].
+        mask = np.ones((2 * self.num_tiles_x + 1, 2 * self.num_tiles_y + 1), dtype=bool)
+        # points at the border of the layout touch tiles outside the layout
+        mask[[0, -1], :] = False
+        mask[:, [0, -1]] = False
+        # points touched by an absent tile
+        for i, j in zip(*np.nonzero(self.layout_tiles == 0), strict=True):
+            mask[2 * i : 2 * i + 3, 2 * j : 2 * j + 3] = False
+        m, n = np.nonzero(mask)
+
+        origin_x = self.x_pos_tiles[0, 0] - self.tile_size[0]
+        origin_y = self.y_pos_tiles[0, 0] - self.tile_size[1]
+        return np.stack([origin_x + m * self.tile_size[0], origin_y + n * self.tile_size[1]], axis=1)
+
+    @property
+    def rotation_points(self) -> np.ndarray:
+        """Return the rotation points configured during initialization. This property cannot be reassigned.
+
+        :return: a numpy array of shape (num_points, 2) containing the (x,y) positions where a full 360° rotation is possible
+        """
+        return self._rotation_points
+
     def qpos_is_valid(self, qpos: np.ndarray, c_size: float | np.ndarray, add_safety_offset: bool = False) -> np.ndarray:
         """Check whether qpos is valid. This method considers the edges as imaginary walls if there is no other tile next to that
         edge. A position is valid if it is above a tile and the distance to the walls is greater that the required safety margin,
@@ -999,32 +1032,6 @@ class BasicMagBotEnv:
                 walls_per_tile[i, j, :n, :] = np.array(segs, dtype=np.float64)
 
         return walls_per_tile, n_walls_per_tile
-
-    def get_default_tile_rotation_points(self) -> np.ndarray:
-        """Return the default rotation points (see ``rotation_points``), which model one possible rotation limitation of a MagLev
-        system: a full 360° rotation of a mover is only possible at the center, the four corners, and the four edge midpoints of a
-        tile, and only if the mover fully covers existing tiles there. A rotation point must be surrounded by tiles, i.e. points at
-        the border of the tile layout or next to an absent tile are no rotation points.
-        This assumes that the rotating mover does not reach beyond the tiles touching the point, which holds for
-        movers whose half-diagonal is smaller than half a tile.
-
-        :return: a numpy array of shape (num_points,2) containing the (x,y) positions of the rotation points
-        """
-        # Candidate points form a grid spaced half a tile apart: the point with index (m, n) is located at
-        # (m * tile_size[0], n * tile_size[1]) relative to the upper left corner of the tile layout, and tile (i, j) touches
-        # the points with indices m in [2i, 2i+2] and n in [2j, 2j+2].
-        mask = np.ones((2 * self.num_tiles_x + 1, 2 * self.num_tiles_y + 1), dtype=bool)
-        # points at the border of the layout touch tiles outside the layout
-        mask[[0, -1], :] = False
-        mask[:, [0, -1]] = False
-        # points touched by an absent tile
-        for i, j in zip(*np.nonzero(self.layout_tiles == 0), strict=True):
-            mask[2 * i : 2 * i + 3, 2 * j : 2 * j + 3] = False
-        m, n = np.nonzero(mask)
-
-        origin_x = self.x_pos_tiles[0, 0] - self.tile_size[0]
-        origin_y = self.y_pos_tiles[0, 0] - self.tile_size[1]
-        return np.stack([origin_x + m * self.tile_size[0], origin_y + n * self.tile_size[1]], axis=1)
 
     ###################################################
     # MuJoCo                                          #
