@@ -1427,6 +1427,24 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             axis=1,
         )
 
+    def relabel_observation(self, observation: np.ndarray, achieved_goal: np.ndarray, desired_goal: np.ndarray) -> np.ndarray:
+        """Recompute the goal features of observations for other goals, e.g. when hindsight experience replay relabels transitions
+        (only if ``object_centric_obs=True``; otherwise, the observation does not depend on the goal and is returned unchanged).
+        The result equals the observation the environment returns with that goal. The object is assumed to have the shape of the
+        current episode, i.e. the same shape in every episode (as with a fixed object type and fixed ``object_ranges``).
+
+        :param observation: the observations. Shape: (batch_size,observation size) or (observation size,)
+        :param achieved_goal: the object's poses [x, y, sin(yaw), cos(yaw)] stored with the observations. Shape: (batch_size,4) or (4,)
+        :param desired_goal: the new goal poses [x, y, sin(yaw), cos(yaw)]. Shape: (batch_size,4) or (4,)
+        :return: a copy of the observations with the goal features (entries 5-11) recomputed
+        """
+        observation = np.array(observation)
+        if not self.object_centric_obs:
+            return observation
+        batch = np.atleast_2d(observation)
+        batch[:, 5:12] = self._goal_features(np.atleast_2d(achieved_goal), np.atleast_2d(desired_goal))
+        return batch.reshape(observation.shape)
+
     def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
         """How far an axis-aligned box (a point if ``half_size=0``) at ``xy`` can move in each of the ``RAY_DIRECTIONS`` and stay on
         the tiles, as (tanh(distance / RAY_SCALE) - 0.5) / 0.5. Exact: the box leaves the tiles where its center enters a missing
