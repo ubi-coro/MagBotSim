@@ -774,6 +774,8 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
         if 'object_xy_start_pos' in options.keys():
             self.object_xy_start_pos = options['object_xy_start_pos']
+            if not self.continuous_layout:  # otherwise, the goal is set above
+                self.object_xy_goal_pos = options.get('object_xy_goal_pos', self._sample_position_on_tile())
         else:
             # sample a new start position for the object and ensure that it does not collide with the mover
             cnt = 0
