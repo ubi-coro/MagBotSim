@@ -68,6 +68,15 @@ def register_gymnasium_envs():
             entry_point=f'magbotsim.rl_envs.object_manipulation.pushing.state_based_push_box_env:StateBasedPushBoxEnvB{i}',
         )
 
+    from magbotsim.rl_envs.object_manipulation.pushing.state_based_push_t_env import XPLANAR_PUSH_T_KWARGS
+
+    register(
+        id='StateBasedPushTEnvXPlanar-v0',
+        entry_point='magbotsim.rl_envs.object_manipulation.pushing.state_based_push_t_env:StateBasedPushTEnv',
+        max_episode_steps=150,
+        kwargs=XPLANAR_PUSH_T_KWARGS,
+    )
+
     # Letter-Pushing Envs
     for letter in ['t', 'x', 'l']:
         env_name = f'StateBasedPush{letter.upper()}Env'
