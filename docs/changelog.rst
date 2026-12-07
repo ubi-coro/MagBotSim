@@ -15,11 +15,10 @@ General
 3. Added ``check_mover_rotation()`` and ``full_rotation_possible()`` to ``BasicMagBotEnv`` to check rotation limitations that some
    MagLev systems may have: a full 360° rotation is only possible within a tolerance ``tol`` around configurable rotation points
    (``rotation_points``). At all other positions, the yaw may deviate at most ``max_yaw_deviation`` (default: ±10°) from the nearest
-   multiple of 90°. By default, ``get_tile_rotation_points()`` provides one possible variant of such a limitation: the center,
-   corners, and edge midpoints of a tile, if the mover fully covers existing tiles there, i.e. not at the border of the tile
-   layout or next to absent tiles.
-   The rotation points can be specified via the ``rotation_points`` parameter of ``BasicMagBotEnv``, ``BasicMagBotSingleAgentEnv``,
-   and ``BasicMagBotMultiAgentEnv``.
+   multiple of 90°. By default, ``get_default_tile_rotation_points()`` provides one possible variant of such a limitation 
+   (Beckhoff APS4322-0000-0000 tiles): the center, corners, and edge midpoints of a tile, if the mover fully covers existing tiles 
+   there, i.e. not at the border of the tile layout or next to absent tiles. The rotation points can be specified via the 
+   ``rotation_points`` parameter of ``BasicMagBotEnv``, ``BasicMagBotSingleAgentEnv``, and ``BasicMagBotMultiAgentEnv``.
 
 Bug Fixes
 ^^^^^^^^^
