@@ -36,6 +36,7 @@ DEFAULT_OBJECT_RANGES = {
     'radius': (0.05, 0.05),  # [m]
     'mass': (0.3, 0.3),  # [kg]
 }
+PRECISION_RAMP_START = 0.8  # coverage at which the precision bonus starts
 
 
 class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
@@ -118,6 +119,9 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
     :param use_mj_passive_viewer: whether the MuJoCo passive_viewer should be used, defaults to False. If set to False, the Gymnasium
         MuJoCo WindowViewer with custom overlays is used.
     :param use_profile_frame: whether to add the collision-enabled profile frame, defaults to False
+    :param precision_bonus: an extra reward for precise poses (only if ``learn_pose=True`` and ``use_sparse_pose_reward=False``),
+        defaults to 0.0 (off). Without a collision, the reward increases linearly from 0 at coverage 0.8 to ``precision_bonus`` at
+        ``min_coverage``, plus another ``precision_bonus`` at coverage >= ``min_coverage``.
     """
 
     def __init__(
@@ -154,12 +158,16 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         object_at_goal_reward: float = 1.0,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
     ) -> None:
         self.num_movers = num_movers
         self.learn_jerk = learn_jerk
         self.learn_pose = learn_pose
         self.learn_mover_c_rotation = learn_mover_c_rotation
         self.early_termination_steps = early_termination_steps
+        self.precision_bonus = precision_bonus
+        assert precision_bonus >= 0
+        assert not precision_bonus or (learn_pose and not use_sparse_pose_reward and min_coverage > PRECISION_RAMP_START)
 
         # tile configuration
         if layout_tiles is None:
@@ -1225,6 +1233,9 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         else:
             coverage_largerzero = np.logical_and(dist_or_coverage > 0, np.logical_not(has_collision))
             reward[coverage_largerzero] = dist_or_coverage[coverage_largerzero]
+            if self.precision_bonus:
+                ramp = np.clip((dist_or_coverage - PRECISION_RAMP_START) / (self.min_coverage - PRECISION_RAMP_START), 0, 1)
+                reward += self.precision_bonus * (ramp + goal_reached) * np.logical_not(has_collision)
 
         return reward
 
