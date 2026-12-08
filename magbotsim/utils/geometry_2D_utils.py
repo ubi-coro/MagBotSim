@@ -68,10 +68,6 @@ def check_line_segments_intersect(p1: np.ndarray, p2: np.ndarray, q1: np.ndarray
     return ls_intersect
 
 
-_VERTEX_SIGNS_X = np.array([-1.0, -1.0, 1.0, 1.0])  # get_2D_rect_vertices: v0=(-hx,-hy), v1=(-hx,+hy), ...
-_VERTEX_SIGNS_Y = np.array([-1.0, 1.0, 1.0, -1.0])
-
-
 def get_2D_rect_vertices(qpos: np.ndarray, size: np.ndarray) -> np.ndarray:
     """Get the (x,y) coordinates of the vertices of rectangles w.r.t. the base frame. This function is vectorized and can calculate the
     vertices of multiple rectangles.
@@ -100,8 +96,8 @@ def get_2D_rect_vertices(qpos: np.ndarray, size: np.ndarray) -> np.ndarray:
 
     # Local-frame coordinates of the four vertices:
     #   v0=(-hx,-hy), v1=(-hx,+hy), v2=(+hx,+hy), v3=(+hx,-hy)
-    lx = hx[:, None] * _VERTEX_SIGNS_X  # (n, 4)
-    ly = hy[:, None] * _VERTEX_SIGNS_Y  # (n, 4)
+    lx = np.column_stack([-hx, -hx, hx, hx])
+    ly = np.column_stack([-hy, hy, hy, -hy])
 
     # Apply 2D rotation and translate to world frame
     vertices = np.empty((num_rectangles, 2, 4))
