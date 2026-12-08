@@ -100,10 +100,10 @@ def get_2D_rect_vertices(qpos: np.ndarray, size: np.ndarray) -> np.ndarray:
     ly = np.column_stack([-hy, hy, hy, -hy])  # (n, 4)
 
     # Apply 2D rotation and translate to world frame
-    vx = cos_t[:, None] * lx - sin_t[:, None] * ly + qpos[:, 0:1]  # (n, 4)
-    vy = sin_t[:, None] * lx + cos_t[:, None] * ly + qpos[:, 1:2]  # (n, 4)
-
-    return np.stack([vx, vy], axis=1)  # (n, 2, 4)
+    vertices = np.empty((num_rectangles, 2, 4))
+    vertices[:, 0, :] = cos_t[:, None] * lx - sin_t[:, None] * ly + qpos[:, 0:1]  # x (n, 4)
+    vertices[:, 1, :] = sin_t[:, None] * lx + cos_t[:, None] * ly + qpos[:, 1:2]  # y (n, 4)
+    return vertices
 
 
 def check_rectangles_intersect(

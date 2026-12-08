@@ -172,6 +172,8 @@ class BasicMagBotEnv:
     """
 
     metadata = {'render_modes': ['human', 'rgb_array'], 'render_fps': 60}
+    _ALL_PAIRS_MAX_MOVERS = 8
+    _all_pairs: dict[int, tuple[np.ndarray, np.ndarray]] = {}  # num_movers -> all pairs (i < j); shared, read-only
 
     def __init__(
         self,
@@ -430,17 +432,22 @@ class BasicMagBotEnv:
 
         qpos = mover_qpos[:, :2]
 
-        if self.c_shape == 'circle':
-            _max_interaction_dist = 2.0 * float(np.max(adjusted_c_size))
-        else:  # 'box'
-            if np.ndim(adjusted_c_size) == 1:
-                # Uniform half-extents (hx, hy): bounding radius = sqrt(hx^2 + hy^2).
-                _max_interaction_dist = 2.0 * float(np.hypot(adjusted_c_size[0], adjusted_c_size[1]))
-            else:
-                # Per-mover half-extents, shape (num_movers, 2).
-                _max_interaction_dist = 2.0 * float(np.max(np.hypot(adjusted_c_size[:, 0], adjusted_c_size[:, 1])))
-
-        i_idx, j_idx = self._build_spatial_pairs(qpos, _max_interaction_dist)
+        if num_movers <= self._ALL_PAIRS_MAX_MOVERS:
+            # all pairs are cheaper than the spatial hash's set-up for a few movers
+            if num_movers not in self._all_pairs:
+                self._all_pairs[num_movers] = np.triu_indices(num_movers, k=1)
+            i_idx, j_idx = self._all_pairs[num_movers]
+        else:
+            if self.c_shape == 'circle':
+                _max_interaction_dist = 2.0 * float(np.max(adjusted_c_size))
+            else:  # 'box'
+                if np.ndim(adjusted_c_size) == 1:
+                    # Uniform half-extents (hx, hy): bounding radius = sqrt(hx^2 + hy^2).
+                    _max_interaction_dist = 2.0 * float(np.hypot(adjusted_c_size[0], adjusted_c_size[1]))
+                else:
+                    # Per-mover half-extents, shape (num_movers, 2).
+                    _max_interaction_dist = 2.0 * float(np.max(np.hypot(adjusted_c_size[:, 0], adjusted_c_size[:, 1])))
+            i_idx, j_idx = self._build_spatial_pairs(qpos, _max_interaction_dist)
 
         if len(i_idx) == 0:
             return np.bool_(False)
@@ -1082,8 +1089,13 @@ class BasicMagBotEnv:
         """
         if isinstance(mover_names, str):
             mover_names = [mover_names]
-        mover_indices = np.array([self.mover_name_to_idx[mover_name] for mover_name in mover_names], dtype=np.int32)
-        mover_qvel = self.data.qvel[self.mover_qvel_qacc_indices[mover_indices, :]]
+
+        # Fast path: caller requested all movers
+        if mover_names is self.mover_names:
+            mover_qvel = self.data.qvel[self.mover_qvel_qacc_indices]
+        else:
+            mover_indices = np.array([self.mover_name_to_idx[mover_name] for mover_name in mover_names], dtype=np.int32)
+            mover_qvel = self.data.qvel[self.mover_qvel_qacc_indices[mover_indices, :]]
 
         if add_noise:
             mover_qvel += self.rng_noise.normal(loc=0.0, scale=self.std_noise[1], size=mover_qvel.shape)

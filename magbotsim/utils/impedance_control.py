@@ -6,7 +6,6 @@ import numpy as np
 import mujoco
 from mujoco import MjModel, MjData
 from magbotsim.utils import mujoco_utils
-from scipy.spatial.transform import Rotation as R
 
 
 class MoverImpedanceController:
@@ -59,6 +58,7 @@ class MoverImpedanceController:
         self.mover_mass = model.body(self.mover_body_id).subtreemass[0]
         self.mover_inertia = self._get_mover_inertia(model)
         self._init_damping()
+        self._cache_model_data(model)
 
         # enable/disable joints
         if joint_mask is None:
@@ -174,11 +174,19 @@ class MoverImpedanceController:
         self.mover_mass = model.body(self.mover_body_id).subtreemass[0]
         self.mover_inertia = self._get_mover_inertia(model)
         self._init_damping()
+        self._cache_model_data(model)
         # actuators
         self.actuator_ids = np.zeros((len(self.actuator_names),), dtype=np.int32)
         for idx_a, actuator_name in enumerate(self.actuator_names):
             if len(actuator_name) > 0:
                 self.actuator_ids[idx_a] = model.actuator(actuator_name).id
+
+    def _cache_model_data(self, model: MjModel) -> None:
+        """Cache what ``update()`` needs from the model in every call: the joint's qvel addresses and Jacobian buffers."""
+        joint = model.joint(self.mover_joint_name)
+        ndim = {int(mujoco.mjtJoint.mjJNT_FREE): 6, int(mujoco.mjtJoint.mjJNT_BALL): 4}.get(int(joint.type[0]), 1)  # as get_joint_qvel
+        self._qvel_slice = slice(joint.dofadr[0], joint.dofadr[0] + ndim)
+        self._jacp, self._jacr = np.zeros((3, model.nv)), np.zeros((3, model.nv))  # mj_jacBody overwrites them
 
     def ctrl_callback(self, ctrl: np.ndarray):
         """A callback that can be used to modify the desired forces and torques computed by the ``update()`` method, e.g. to ensure
@@ -206,24 +214,22 @@ class MoverImpedanceController:
         # update damping if required
         self._update_translational_damping(additional_mass=additional_mass)
 
-        # desired rot mat
-        xmat_d = np.zeros((9,))
+        # desired orientation
         mujoco.mju_normalize4(quat_d)
-        mujoco.mju_quat2Mat(xmat_d, quat_d)
-        xmat_d = xmat_d.reshape((3, 3))
 
         # joint velocities
-        dq = mujoco_utils.get_joint_qvel(model, data, self.mover_joint_name).reshape((-1, 1))
+        dq = data.qvel[self._qvel_slice].reshape((-1, 1))
 
         # Jacobians
-        jacp = np.zeros((3, model.nv))  # tanslational part of the Jacobian
-        jacr = np.zeros((3, model.nv))  # rotational part of the Jacobian
+        if self._jacp.shape[1] != model.nv:  # another model, without update_cached_mujoco_data()
+            self._cache_model_data(model)
+        jacp, jacr = self._jacp, self._jacr  # tanslational and rotational part of the Jacobian
         mujoco.mj_jacBody(model, data, jacp, jacr, self.mover_body_id)
         jac = np.vstack((jacp, jacr))
         jac = jac[:, self.mover_dofadr : self.mover_dofadr + self.mover_dofnum]
 
         # get Cartesian position and orientation of the mover
-        xpos = data.xpos[self.mover_body_id, :]
+        xpos = data.xpos[self.mover_body_id, :].copy()  # copy so the next line must not modify data.xpos
         xpos[2] -= self.mover_half_height
         xmat = data.xmat[self.mover_body_id, :].reshape(3, 3)
 
@@ -231,8 +237,8 @@ class MoverImpedanceController:
         # position error
         error[:3, 0] = pos_d - xpos
         # orientation error
-        r_mat = R.from_matrix(xmat.T @ xmat_d)
-        rot_vec = r_mat.as_rotvec()
+        rot_vec = np.zeros(3)  # rotation vector of xmat.T @ xmat_d (in the mover frame)
+        mujoco.mju_subQuat(rot_vec, quat_d, data.xquat[self.mover_body_id, :])
         error[-3:, :] = xmat @ rot_vec.reshape((3, 1))  # ee frame orientation -> base frame orientation
 
         # compute controls

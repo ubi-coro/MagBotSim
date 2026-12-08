@@ -83,6 +83,8 @@ class StateBasedPushXEnv(StateBasedGlobalPushingEnv):
     :param use_mj_passive_viewer: whether the MuJoCo passive_viewer should be used, defaults to False. If set to False, the Gymnasium
         MuJoCo WindowViewer with custom overlays is used.
     :param use_profile_frame: whether to add the collision-enabled profile frame, defaults to False
+    :param precision_bonus: see :class:`StateBasedGlobalPushingEnv`, defaults to 0.0 (off)
+    :param object_centric_obs: see :class:`StateBasedGlobalPushingEnv`, defaults to False
     """
 
     def __init__(
@@ -117,6 +119,8 @@ class StateBasedPushXEnv(StateBasedGlobalPushingEnv):
         object_at_goal_reward: float = 1.0,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=num_movers,
@@ -151,6 +155,8 @@ class StateBasedPushXEnv(StateBasedGlobalPushingEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -187,6 +193,8 @@ class StateBasedPushXEnvB0(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[0],
@@ -219,6 +227,8 @@ class StateBasedPushXEnvB0(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -255,6 +265,8 @@ class StateBasedPushXEnvB1(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[1],
@@ -287,6 +299,8 @@ class StateBasedPushXEnvB1(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -323,6 +337,8 @@ class StateBasedPushXEnvB2(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[2],
@@ -355,6 +371,8 @@ class StateBasedPushXEnvB2(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -391,6 +409,8 @@ class StateBasedPushXEnvB3(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[3],
@@ -423,6 +443,8 @@ class StateBasedPushXEnvB3(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -459,6 +481,8 @@ class StateBasedPushXEnvB4(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[4],
@@ -491,6 +515,8 @@ class StateBasedPushXEnvB4(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -527,6 +553,8 @@ class StateBasedPushXEnvB5(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[5],
@@ -559,6 +587,8 @@ class StateBasedPushXEnvB5(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -595,6 +625,8 @@ class StateBasedPushXEnvB6(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[6],
@@ -627,6 +659,8 @@ class StateBasedPushXEnvB6(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -663,6 +697,8 @@ class StateBasedPushXEnvB7(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[7],
@@ -695,6 +731,8 @@ class StateBasedPushXEnvB7(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -731,6 +769,8 @@ class StateBasedPushXEnvB8(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[8],
@@ -763,6 +803,8 @@ class StateBasedPushXEnvB8(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )
 
 
@@ -799,6 +841,8 @@ class StateBasedPushXEnvB9(StateBasedPushXEnv):
         object_at_goal_reward: float = 1,
         use_mj_passive_viewer: bool = False,
         use_profile_frame: bool = False,
+        precision_bonus: float = 0.0,
+        object_centric_obs: bool = False,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[9],
@@ -831,4 +875,6 @@ class StateBasedPushXEnvB9(StateBasedPushXEnv):
             object_at_goal_reward=object_at_goal_reward,
             use_mj_passive_viewer=use_mj_passive_viewer,
             use_profile_frame=use_profile_frame,
+            precision_bonus=precision_bonus,
+            object_centric_obs=object_centric_obs,
         )

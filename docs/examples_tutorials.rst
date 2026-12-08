@@ -26,6 +26,7 @@ Please use one of our :ref:`environments` as more extensive examples of how to u
    examples_tutorials/manual_control
    examples_tutorials/mujoco_state
    examples_tutorials/pettingzoo
+   examples_tutorials/her_goal_features
 
 .. |br| raw:: html
 
