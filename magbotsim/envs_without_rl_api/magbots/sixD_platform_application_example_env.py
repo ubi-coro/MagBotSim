@@ -62,7 +62,7 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
                 model=self.model,
                 mover_joint_name=self.mover_joint_names[mover_idx],
                 mover_half_height=self.mover_size[mover_idx, 2],
-                joint_mask=np.array([1, 1, 1, 1, 1, 1]),
+                joint_mask=np.array([1, 1, 1, 1, 1, 0]),
                 translational_stiffness=np.array([60.0, 60.0, 50.0]),
                 rotational_stiffness=np.array([1.0, 1.0, 5.0]),
             )
@@ -86,7 +86,10 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
             mover_qpos = self.get_mover_qpos(mover_names=self.mover_names, add_noise=False)
             # generate custom model XML strings for the MagBot
             self.magbot = SixDPlatformMagBotsAPM4330(
-                num_magbots=self.num_magbots, indices_mover_a=self.indices_mover_a, indices_mover_b=self.indices_mover_b
+                num_magbots=self.num_magbots,
+                indices_mover_a=self.indices_mover_a,
+                indices_mover_b=self.indices_mover_b,
+                cycle_time=self.cycle_time,
             )
             custom_model_xml_strings = self.magbot.generate_magbot_xml_strings(
                 initial_pos_xyz_mover_b=mover_qpos[self.indices_mover_b, :3], custom_model_xml_strings=custom_model_xml_strings
@@ -96,11 +99,9 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
             actuator_lines = ['\n\n\t<actuator>']
             # mover actuators
             for idx_mover in range(0, self.num_movers):
-                actuator_lines.append(f'\n\t\t<!-- actuators mover {idx_mover} -->')
                 actuator_lines.append(self.impedance_controllers[idx_mover].generate_actuator_xml_string(idx_mover=idx_mover))
-                actuator_lines.append('\n')
-            # MagBot platform a,b rot actuators
-            actuator_lines.append(self.magbot.generate_platform_abRot_actuator_xml_strings())
+            # MagBot platform and mover c actuators
+            actuator_lines.append(self.magbot.generate_actuator_xml_strings())
             # join
             actuator_lines.append('\n\t</actuator>')
             custom_outworldbody_xml_str = custom_model_xml_strings.get('custom_outworldbody_xml_str', None)
@@ -256,26 +257,31 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
         for _ in range(0, num_cycles):
             # calculate controls
             # platform set pose to mover set pose
-            mover_poses = self.magbot.platformSetPose2MoverSetPose(
-                platform_pose_d=platform_setposes, mover_z_d=self.initial_mover_zpos, use_euler=False
+            mover_poses_by_platform = self.magbot.platformSetPose2MoverSetPose(
+                platform_pose_d=platform_setposes, mover_z_d=self.initial_mover_zpos
             )
+            mover_poses = np.empty((self.num_movers, 6))
+            mover_poses[self.indices_mover_a] = mover_poses_by_platform[:, 0, :]
+            mover_poses[self.indices_mover_b] = mover_poses_by_platform[:, 1, :]
             # update controls for mover impedance controllers
-            mover_poses_tmp = mover_poses.reshape((self.num_movers, 7))
             for idx_mover in range(0, self.num_movers):
                 self.impedance_controllers[idx_mover].update(
                     model=self.model,
                     data=self.data,
-                    pos_d=mover_poses_tmp[idx_mover, :3],
-                    quat_d=mover_poses_tmp[idx_mover, 3:],
+                    pos_d=mover_poses[idx_mover, :3],
+                    quat_d=np.array([1, 0, 0, 0]),
                     additional_mass=self.magbot.magbot_masses[0] / 2,
                 )
             # coupling: mover rotation <-> platform rotation
-            current_mover_poses = self.get_mover_qpos(mover_names=self.mover_names, add_noise=False)
-            self.magbot.control_platform_ab_rot(
+            current_mover_qpos = self.get_mover_qpos(mover_names=self.mover_names, add_noise=False)
+            current_mover_qvels = self.get_mover_qvel(mover_names=self.mover_names, add_noise=False)
+
+            self.magbot.control_platform(
                 model=self.model,
                 data=self.data,
-                mover_a_quats=current_mover_poses[self.indices_mover_a, 3:],
-                mover_b_quats=current_mover_poses[self.indices_mover_b, 3:],
+                mover_poses_d=mover_poses,
+                current_mover_qpos=current_mover_qpos,
+                current_mover_qvels=current_mover_qvels,
             )
             # integration
             mujoco.mj_step(self.model, self.data, nstep=1)

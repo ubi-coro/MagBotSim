@@ -8,7 +8,11 @@ from magbotsim import BasicMagBotEnv, SixDPlatformMagBotsAPM4330, MoverImpedance
 
 
 class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
-    """Simple example environment with two 6D-Platform MagBots."""
+    """Simple example environment with two 6D-Platform MagBots.
+
+    :param use_profile_frame: whether to surround all exposed tile edges, including holes, with a static,
+        collision-enabled profile frame, defaults to False.
+    """
 
     def __init__(self, use_profile_frame: bool = False) -> None:
         # mover parameters, collision parameters and initial start positions
@@ -61,7 +65,7 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
                 model=self.model,
                 mover_joint_name=self.mover_joint_names[mover_idx],
                 mover_half_height=self.mover_size[mover_idx, 2],
-                joint_mask=np.array([1, 1, 1, 1, 1, 1]),
+                joint_mask=np.array([1, 1, 1, 1, 1, 0]),
                 translational_stiffness=np.array([100.0, 100.0, 10.0]),
                 rotational_stiffness=np.array([1.0, 1.0, 5.0]),
             )
@@ -85,7 +89,10 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
             mover_qpos = self.get_mover_qpos(mover_names=self.mover_names, add_noise=False)
             # generate custom model XML strings for the two MagBots
             self.magbots = SixDPlatformMagBotsAPM4330(
-                num_magbots=self.num_magbots, indices_mover_a=self.indices_mover_a, indices_mover_b=self.indices_mover_b
+                num_magbots=self.num_magbots,
+                indices_mover_a=self.indices_mover_a,
+                indices_mover_b=self.indices_mover_b,
+                cycle_time=self.cycle_time,
             )
             custom_model_xml_strings = self.magbots.generate_magbot_xml_strings(
                 initial_pos_xyz_mover_b=mover_qpos[self.indices_mover_b, :3], custom_model_xml_strings=custom_model_xml_strings
@@ -95,11 +102,9 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
             actuator_lines = ['\n\n\t<actuator>']
             # mover actuators
             for idx_mover in range(0, self.num_movers):
-                actuator_lines.append(f'\n\t\t<!-- actuators mover {idx_mover} -->')
                 actuator_lines.append(self.impedance_controllers[idx_mover].generate_actuator_xml_string(idx_mover=idx_mover))
-                actuator_lines.append('\n')
-            # MagBot platform a,b rot actuators
-            actuator_lines.append(self.magbots.generate_platform_abRot_actuator_xml_strings())
+            # MagBot platform and mover c actuators
+            actuator_lines.append(self.magbots.generate_actuator_xml_strings())
             # join
             actuator_lines.append('\n\t</actuator>')
             custom_outworldbody_xml_str = custom_model_xml_strings.get('custom_outworldbody_xml_str', None)
@@ -108,9 +113,10 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
         return custom_model_xml_strings
 
     def reload_model(self, mover_start_xy_pos: np.ndarray) -> None:
-        """Generate a new model XML string with new start positions for movers.
+        """Rebuild the MuJoCo model and data, refresh cached IDs, and reset MagBot control state.
+        The configured X separation of mover pairs (0, 1) and (2, 3) must be preserved.
 
-        :param mover_start_xy_pos: None or a numpy array of shape (num_movers,2) containing the (x,y) starting positions of each mover
+        :param mover_start_xy_pos: a numpy array of shape (num_movers,2) containing the (x,y) starting positions of each mover
         """
         assert np.allclose(mover_start_xy_pos[1, 0] - mover_start_xy_pos[0, 0], self.initial_mover_x_dist)
         assert np.allclose(mover_start_xy_pos[3, 0] - mover_start_xy_pos[2, 0], self.initial_mover_x_dist)
@@ -135,7 +141,7 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
             self.viewer_collection.reload_model(self.model, self.data)
         self.render()
 
-    def step(self, platform_setposes: np.ndarray, num_cycles: int = 40, render_every_cycle: bool = False) -> None:
+    def step(self, platform_setposes: np.ndarray, num_cycles: int = 40, render_every_cycle: bool = False) -> bool:
         """Perform one or multiple simulation steps, including caluclation of mover controls, MuJoCo integrator steps, rendering, and
         collision checking.
 
@@ -146,32 +152,38 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
             False. Rendering every cycle leads to a smoother visualization of the scene, but can also be computationally expensive.
             Thus, this parameter provides the possibility to speed up training and evaluation. Regardless of this parameter, the scene
             is always rendered after ``num_cycles``.
+        :return: a Boolean value that indicates whether a collision has occurred
         """
         assert platform_setposes.shape == (self.num_magbots, 6)
 
         for _ in range(0, num_cycles):
             # calculate controls
             # platform set pose to mover set pose
-            mover_poses = self.magbots.platformSetPose2MoverSetPose(
-                platform_pose_d=platform_setposes, mover_z_d=self.initial_mover_zpos, use_euler=False
+            mover_poses_by_platform = self.magbots.platformSetPose2MoverSetPose(
+                platform_pose_d=platform_setposes, mover_z_d=self.initial_mover_zpos
             )
+            mover_poses = np.empty((self.num_movers, 6))
+            mover_poses[self.indices_mover_a] = mover_poses_by_platform[:, 0, :]
+            mover_poses[self.indices_mover_b] = mover_poses_by_platform[:, 1, :]
             # update controls for mover impedance controllers
-            mover_poses_tmp = mover_poses.reshape((self.num_movers, 7))
             for idx_mover in range(0, self.num_movers):
                 self.impedance_controllers[idx_mover].update(
                     model=self.model,
                     data=self.data,
-                    pos_d=mover_poses_tmp[idx_mover, :3],
-                    quat_d=mover_poses_tmp[idx_mover, 3:],
+                    pos_d=mover_poses[idx_mover, :3],
+                    quat_d=np.array([1, 0, 0, 0]),
                     additional_mass=self.magbots.magbot_masses[0] / 2,
                 )
             # coupling: mover rotation <-> platform rotation
-            current_mover_poses = self.get_mover_qpos(mover_names=self.mover_names, add_noise=False)
-            self.magbots.control_platform_ab_rot(
+            current_mover_qpos = self.get_mover_qpos(mover_names=self.mover_names, add_noise=False)
+            current_mover_qvels = self.get_mover_qvel(mover_names=self.mover_names, add_noise=False)
+
+            self.magbots.control_platform(
                 model=self.model,
                 data=self.data,
-                mover_a_quats=current_mover_poses[self.indices_mover_a, 3:],
-                mover_b_quats=current_mover_poses[self.indices_mover_b, 3:],
+                mover_poses_d=mover_poses,
+                current_mover_qpos=current_mover_qpos,
+                current_mover_qvels=current_mover_qvels,
             )
             # integration
             mujoco.mj_step(self.model, self.data, nstep=1)
@@ -195,8 +207,9 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
                 add_qpos_noise=True,  # would also occur in a real system
             )
             if mover_collision or wall_collision:
-                break
+                return True
         self.render()
+        return False
 
 
 if __name__ == '__main__':
@@ -205,15 +218,16 @@ if __name__ == '__main__':
     platform_setposes = np.array(
         [
             [0.48 + fR, 0.36, 0.24, np.deg2rad(0.0), 0.0, 0.0],  # XYCircleZSin
-            [0.36 + 0.96, 0.36, 0.2661825, 0.0, 0.0, np.deg2rad(-45.0)],  # wave
+            [0.36 + 0.96, 0.36, 0.2661825, np.deg2rad(14.0), 0.0, np.deg2rad(-45.0)],  # wave
         ]
     )
 
     env = SixDPlatformMagBotExampleEnv()
 
     num_cycles = 15
+    collision = False
     try:
-        while True:
+        while not collision:
             # xy circle + z sin movement
             platform_setposes[0, 0] = 0.48 + fR * np.cos(fTime)
             platform_setposes[0, 1] = 0.36 + fR * np.sin(fTime)
@@ -222,7 +236,7 @@ if __name__ == '__main__':
             platform_setposes[1, 3] = np.deg2rad(14.0) * np.cos(2.0 * fTime)
             platform_setposes[1, 4] = np.deg2rad(14.0) * np.sin(2.0 * fTime)
             # env step (integration, collision checking, rendering)
-            env.step(platform_setposes=platform_setposes, num_cycles=num_cycles, render_every_cycle=False)
+            collision = env.step(platform_setposes=platform_setposes, num_cycles=num_cycles, render_every_cycle=False)
             fTime += 0.001 * num_cycles
     except KeyboardInterrupt:
         pass
