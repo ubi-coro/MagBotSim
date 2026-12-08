@@ -48,7 +48,7 @@ observation through ``_normalize_obs``. A subclass that recomputes the goal feat
             return super()._normalize_obs(obs, env)
 
 
-    env = gym.make('StateBasedPushTEnv-v0', render_mode=None, object_centric_obs=True)
+    env = gym.make('StateBasedPushTEnv-v0', render_mode=None, object_centric_obs=True, max_episode_steps=150)
     # copy_info_dict=True: the collision information is taken from the info dict when a relabeled reward is computed
     model = SAC(
         policy='MultiInputPolicy',
