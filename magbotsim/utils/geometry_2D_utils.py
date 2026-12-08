@@ -96,8 +96,8 @@ def get_2D_rect_vertices(qpos: np.ndarray, size: np.ndarray) -> np.ndarray:
 
     # Local-frame coordinates of the four vertices:
     #   v0=(-hx,-hy), v1=(-hx,+hy), v2=(+hx,+hy), v3=(+hx,-hy)
-    lx = np.column_stack([-hx, -hx, hx, hx])
-    ly = np.column_stack([-hy, hy, hy, -hy])
+    lx = np.column_stack([-hx, -hx, hx, hx])  # (n, 4)
+    ly = np.column_stack([-hy, hy, hy, -hy])  # (n, 4)
 
     # Apply 2D rotation and translate to world frame
     vertices = np.empty((num_rectangles, 2, 4))
