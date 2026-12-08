@@ -5,8 +5,7 @@ Hindsight Experience Replay with Object-Centric Observations
 
 With ``object_centric_obs=True``, the observation of the pushing environments (:ref:`state_based_global_pushing_env`) contains
 features that depend on the goal: entries 5-11 describe the goal relative to the object (the goal position in the object's frame,
-the yaw error, the distance to the goal, the absolute yaw error and the coverage). This also applies to
-``StateBasedPushTEnvXPlanar-v0``, which uses these observations.
+the yaw error, the distance to the goal, the absolute yaw error and the coverage).
 
 Hindsight experience replay (HER) relabels stored transitions with other goals. Stable-Baselines3's ``HerReplayBuffer`` replaces
 only ``desired_goal`` and recomputes the reward; it does not change ``observation``. The goal features of a relabeled transition
@@ -49,7 +48,7 @@ observation through ``_normalize_obs``. A subclass that recomputes the goal feat
             return super()._normalize_obs(obs, env)
 
 
-    env = gym.make('StateBasedPushTEnvXPlanar-v0', render_mode=None)
+    env = gym.make('StateBasedPushTEnv-v0', render_mode=None, object_centric_obs=True)
     # copy_info_dict=True: the collision information is taken from the info dict when a relabeled reward is computed
     model = SAC(
         policy='MultiInputPolicy',
