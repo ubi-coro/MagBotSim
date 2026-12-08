@@ -13,33 +13,6 @@ from magbotsim.rl_envs.object_manipulation.pushing.state_based_global_pushing_en
 )
 from magbotsim.utils.benchmark_utils import BENCHMARK_PUSHING_LAYOUTS, BENCHMARK_PUSHING_NUM_MOVERS
 
-# One APM4220 mover pushes a T on a 4x3 XPlanar with a profile frame: the parameters fitted to the real system and the
-# reward and observation of the one-mover setup.
-XPLANAR_PUSH_T_KWARGS: dict[str, Any] = {
-    'num_movers': 1,
-    'layout_tiles': np.ones((4, 3)),
-    'use_profile_frame': True,
-    'num_cycles': 40,
-    'v_max_xy': 2.0,
-    'a_max_xy': 10.0,
-    'mover_params': {
-        'shape': 'mesh',
-        'mesh': {'mover_stl_path': 'beckhoff_apm4220_mover', 'bumper_stl_path': 'beckhoff_apm4220_bumper'},
-        'mass': 0.605,  # [kg] without the bumper
-        'bumper_mass': 0.034,  # [kg]
-        'friction': np.array([0.35, 0.005, 0.0001]),  # measured
-    },
-    'collision_params': {'shape': 'box', 'size': np.full(2, 0.113 / 2 + 1e-6), 'offset': 0.0, 'offset_wall': 0.0},
-    'object_sliding_friction': 0.28,  # T on tiles, measured
-    'object_torsional_friction': 0.00025,
-    'object_ranges': {**DEFAULT_OBJECT_RANGES, 'mass': (0.094, 0.094)},  # [kg] measured
-    'min_coverage': 0.95,
-    'collision_penalty': -150.0,
-    'per_step_penalty': -1.0,
-    'precision_bonus': 2.0,
-    'object_centric_obs': True,
-}
-
 
 class StateBasedPushTEnv(StateBasedGlobalPushingEnv):
     """An environment for the Push-T object pushing task.
