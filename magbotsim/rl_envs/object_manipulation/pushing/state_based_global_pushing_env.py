@@ -1133,7 +1133,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             shapely.affinity.rotate(
                 base_poly,
                 yaw,
-                origin='center',
+                origin=(0, 0),
                 use_radians=True,
             ),
             x,
