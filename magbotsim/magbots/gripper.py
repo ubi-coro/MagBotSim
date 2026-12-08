@@ -56,6 +56,8 @@ class GripperMagBotsAPM4330:
         self.num_magbots = num_magbots
         self.magbots = []
         self.magbot_params = magbot_params
+        if magbot_params.s_m0 != magbot_params.s_m1:
+            raise ValueError('GripperMagBotsAPM4330 requires equal s_m0 and s_m1.')
 
         # mover indices
         self.mover_indices = np.concatenate((indices_mover_c0[:, None], indices_mover_c1[:, None], indices_mover_c2[:, None]), axis=1)
@@ -207,7 +209,7 @@ class GripperMagBotsAPM4330:
         # the gripper c-rotation is derived from an arctan2 and therefore has to be unwrapped, otherwise the gripper
         # b-rotation and finger angle, which are both derived from c, jump by 2*pi whenever c crosses +/-pi
         self.gripper_c_unwrapper = ContinuousYawExtractor(num_samples=self.num_magbots)
-        self.error_integrated = np.zeros((self.num_magbots * 3,))
+        self.integral_term = np.zeros((self.num_magbots * 3,))
 
     def update_cached_mujoco_data(self, model: MjModel) -> None:
         """Update all cached information about MuJoCo objects, such as names and IDs.
@@ -282,9 +284,9 @@ class GripperMagBotsAPM4330:
 
         # set mover c pose
         yaw_error = mover_poses_d[:, -1] - mover_yaws
-        self.error_integrated += yaw_error * self.cycle_time
-        integral_term = np.clip(self.Ki * self.error_integrated, -1.0, 1.0)
-        data.ctrl[self.mover_actuator_ids] = self.Kp * yaw_error + integral_term - self.Kd * current_mover_qvels[:, 5]
+        # Bound the stored integral term to prevent windup.
+        self.integral_term = np.clip(self.integral_term + self.Ki * yaw_error * self.cycle_time, -1.0, 1.0)
+        data.ctrl[self.mover_actuator_ids] = self.Kp * yaw_error + self.integral_term - self.Kd * current_mover_qvels[:, 5]
 
     def generate_magbot_xml_strings(self, initial_pos_xyz_mover_c0: np.ndarray, custom_model_xml_strings: dict | None) -> dict:
         """Generate the MuJoCo XML strings for all Gripper MagBots and add them to the ``custom_model_xml_strings``-dict.
@@ -966,14 +968,14 @@ class GripperMagBotsAPM4330:
         :return: the MuJoCo XML actuator string (start '<actuator>' and end '</actuator>' are not included)
         """
         self.gripper_abf_actuator_names = []
-        self.mover_actuator_names = []
+        self.mover_actuator_names = [''] * (self.num_magbots * 3)
         actuator_str_list = []
 
         # mover actuators
         for idx_mover in self.mover_indices.flatten():
             site_name = f'site_m_{idx_mover}'
             current_actuator_name = f'mover_actuator_c_{idx_mover}'
-            self.mover_actuator_names.append(current_actuator_name)
+            self.mover_actuator_names[idx_mover] = current_actuator_name
             actuator_str_list.append(f'\n\t\t<!-- actuators mover {idx_mover} -->')
             actuator_str_list.append(
                 f'\t\t<general name="{current_actuator_name}" site="{site_name}" gear="0 0 0 0 0 1" ctrlrange="-100 100" '
@@ -1103,7 +1105,7 @@ class GripperMagBotsAPM4330:
 
     def gripperSetPose2MoverSetPose(
         self, gripper_pose_d: np.ndarray, z_m: np.ndarray | float, single_track: np.ndarray | bool = False
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    ) -> np.ndarray:
         """Calculate the desired mover pose from a desired gripper pose. This method is vectorized and can therefore calculate desired
         mover poses for multiple MagBots.
 
@@ -1122,6 +1124,8 @@ class GripperMagBotsAPM4330:
             z_m = np.array([z_m] * num_samples)
         if isinstance(single_track, bool):
             single_track = np.array([single_track] * num_samples)
+        if not np.all(np.isfinite(gripper_pose_d)) or not np.all(np.isfinite(z_m)):
+            raise ValueError('[Gripper MagBot]: Gripper poses and mover heights must be finite.')
 
         mover_pose_euler_d = np.zeros((num_samples, 3, 6))
         mover_pose_euler_d[:, 0, 2] = z_m

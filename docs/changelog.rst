@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a5 (2026-12-07)
+Pre-Release v1.4.0a7 (2026-12-08)
 ---------------------------------
 
 General
@@ -19,6 +19,9 @@ General
    (Beckhoff XPlanar APS4322-0000-0000 tiles): the center, corners, and edge midpoints of a tile, if the mover fully covers existing tiles 
    there, i.e. not at the border of the tile layout or next to absent tiles. The rotation points can be specified via the 
    ``rotation_points`` parameter of ``BasicMagBotEnv``, ``BasicMagBotSingleAgentEnv``, and ``BasicMagBotMultiAgentEnv``.
+4. Improved the stability of 6D-Platform MagBots during platform C-axis rotation.
+5. Unified the coupling between mover rotation and end-effector motion across 6D-Platform and Gripper MagBots. Updated MagBot tutorial accordingly.
+6. Gripper MagBot: Improve integral windup and mover actuator assignment. Add validation for non-finite pose inputs and unequal connection gear ratios.
 
 Bug Fixes
 ^^^^^^^^^
