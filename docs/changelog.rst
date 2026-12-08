@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a7 (2026-12-08)
+Pre-Release v1.4.0a8 (2026-12-08)
 ---------------------------------
 
 General
@@ -22,6 +22,12 @@ General
 4. Improved the stability of 6D-Platform MagBots during platform C-axis rotation.
 5. Unified the coupling between mover rotation and end-effector motion across 6D-Platform and Gripper MagBots. Updated MagBot tutorial accordingly.
 6. Gripper MagBot: Improve integral windup and mover actuator assignment. Add validation for non-finite pose inputs and unequal connection gear ratios.
+7. Improve pushing environments:
+    - Add optional object-centric observations and precision bonuses
+    - Add HER-compatible goal-feature relabeling and a usage tutorial.
+    - Optimize mover control, collision checks, rectangle vertex calculations, and dynamics limiting.
+    - Prevent unintended changes to MuJoCo body positions.
+    - Fix object coverage calculations and reset goal initialization.
 
 Bug Fixes
 ^^^^^^^^^

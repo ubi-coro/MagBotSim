@@ -55,6 +55,7 @@ observation through ``_normalize_obs``. A subclass that recomputes the goal feat
         env=env,
         replay_buffer_class=GoalFeatureHerReplayBuffer,
         replay_buffer_kwargs={'copy_info_dict': True},
+        learning_starts=1000,
         verbose=1,
     )
     model.learn(total_timesteps=int(1e6))

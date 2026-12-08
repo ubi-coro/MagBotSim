@@ -25,19 +25,19 @@ The ``StateBasedGlobalPushingEnv`` is an object manipulation environment designe
 This environment allows agents to learn pushing tasks with various object shapes and supports both position-only and pose learning modes.
 The term 'global' indicates that a global rather than a local motion planning strategy is learned.
 
-The aim is to push an object with one or more movers to the desired goal position and/or orientation without collisions. A collision is 
-detected, if any two movers collide or if at least one mover leaves the tiles (think of this as a collision with a wall). Starting 
-positions of movers and objects, as well as object properties and goal configurations, are randomized at the start of each episode to 
-ensure diverse training scenarios. The agent controls the movers by specifying either the jerk or acceleration. In this environment, 
+The aim is to push an object with one or more movers to the desired goal position and/or orientation without collisions. A collision is
+detected, if any two movers collide or if at least one mover leaves the tiles (think of this as a collision with a wall). Starting
+positions of movers and objects, as well as object properties and goal configurations, are randomized at the start of each episode to
+ensure diverse training scenarios. The agent controls the movers by specifying either the jerk or acceleration. In this environment,
 positions, velocities, accelerations, and jerks have the units m or rad, m/s or rad/s, m/s² or rad/s², and m/s³ or rad/s³, respectively.
 
-The rotation around the z-axis is denoted with :math:`\gamma` in the documentation, but we use c instead of :math:`\gamma` in the code 
+The rotation around the z-axis is denoted with :math:`\gamma` in the documentation, but we use c instead of :math:`\gamma` in the code
 to keep variable names simple.
 
 Observation Space
 -----------------
 
-The observation space of this environment is a dictionary containing the following keys and values:
+The following table describes the observation dictionary for ``object_centric_obs=False`` (the default).
 
 ================ =============================================================================================================
 Key              Value
@@ -46,14 +46,14 @@ observation      - if ``learn_jerk=True`` and ``learn_mover_c_rotation=False``:
                    a numpy array of shape (num_movers * 6,) containing the (x,y)-position, (x,y)-velocities, and
                    (x,y)-accelerations of each mover
                  - if ``learn_jerk=True`` and ``learn_mover_c_rotation=True``:
-                   a numpy array of shape (num_movers*10,) containing the (x,y)-position, (sin(yaw), cos(yaw)), 
+                   a numpy array of shape (num_movers*10,) containing the (x,y)-position, (sin(yaw), cos(yaw)),
                    (x,y, :math:`\gamma`)-velocities, and (x,y, :math:`\gamma`)-accelerations of the movers
                  - if ``learn_jerk=False`` and ``learn_mover_c_rotation=False``:
                    a numpy array of shape (num_movers * 4,) containing the (x,y)-position and (x,y)-velocities of
                    each mover
                  - if ``learn_jerk=False`` and ``learn_mover_c_rotation=True``:
                    a numpy array of shape (num_movers*7,) containing the (x,y)-position, (sin(yaw), cos(yaw)),
-                   and (x,y, :math:`\gamma`)-velocities and of the movers
+                   and (x,y, :math:`\gamma`)-velocities of the movers
 achieved_goal    - if ``learn_pose=False``:
                    a numpy array of shape (2,) containing the current (x,y)-position of the object
                  - if ``learn_pose=True``:
@@ -63,6 +63,30 @@ desired_goal     - if ``learn_pose=False``:
                  - if ``learn_pose=True``:
                    a numpy array of shape (4,) containing the desired (x,y)-position and the sine, cosine of the object's yaw
 ================ =============================================================================================================
+
+With ``object_centric_obs=True``, the ``observation`` entry instead has shape
+``(20 + 16 * num_movers,)``. The ``achieved_goal`` and ``desired_goal`` entries
+remain unchanged. With ``object_centric_obs=True``, the observation contains:
+
+- The object's yaw as sine and cosine, angular velocity about its local z-axis,
+  and linear velocity expressed in the object frame.
+- The goal position relative to the object, the sine and cosine of the yaw error,
+  the distance to the goal, the absolute yaw error, and the coverage.
+- Eight directional clearance features measured from the object's origin.
+- For each mover: its world-frame velocity, object-frame position, distance to
+  the object's origin, gap to the object, nearest object-boundary point expressed
+  in the object frame, and eight directional clearance features accounting for
+  an axis-aligned mover footprint.
+
+The clearance directions are fixed in the world frame at 45-degree intervals.
+Distances are capped at 1 m before scaling. The features are scaled, but the
+observation is not strictly bounded to [-1, 1]. The current implementation supports ``object_centric_obs=True`` only with
+``learn_pose=True``, ``learn_jerk=False``, and ``learn_mover_c_rotation=False``.
+
+When using hindsight experience replay, the goal-dependent entries 5-11 must
+be recomputed after changing the desired goal. See :ref:`her_goal_features`.
+The provided relabeling method assumes the same object geometry across the
+replayed episodes.
 
 Action Space
 ------------
@@ -99,21 +123,43 @@ If ``learn_jerk=False`` and ``learn_mover_c_rotation=True``, an action
 represents the desired accelerations for N movers in x- and y-directions (unit: m/s²), as well as the :math:`\gamma`-rotation (unit: rad/s²).
 
 .. note::
-  The individual components of the action vector are limited by the maximum jerks or accelerations: ``j_max_xy``, ``j_max_c``, ``a_max_xy``, and ``a_max_c``. The environment can override 
-  the action input, if a dynamic maximum or the :math:`\gamma`-position limit is violated. Note, however, that these limits—since we use discrete integrator steps—may be slightly violated. 
+   The x,y acceleration or jerk vector of each mover is limited by its Euclidean
+   norm using ``a_max_xy`` or ``j_max_xy``. The rotational component is limited
+   separately using ``a_max_c`` or ``j_max_c``.
+
+   The environment may adjust commands to enforce velocity,
+   acceleration, and optional :math:`\gamma`-position limits. Discrete integration
+   and simulation dynamics can cause small deviations from the configured limits.
 
 Immediate Rewards
 -----------------
 
-The reward function is designed to encourage efficient object manipulation while penalizing collisions:
+The reward is selected as follows:
 
-- **Success reward**: 
+- **Collision**: If a mover-mover or mover-wall collision occurs, the reward is
+  ``collision_penalty`` (default: -10.0).
+- **Position learning** (``learn_pose=False``) or **sparse pose learning**
+  (``use_sparse_pose_reward=True``): Without a collision, the reward is
+  ``object_at_goal_reward`` (default: +1.0) when the goal is reached and
+  ``per_step_penalty`` (default: -0.01) otherwise.
+- **Dense pose learning** (``learn_pose=True`` and
+  ``use_sparse_pose_reward=False``): Without a collision, positive coverage is
+  returned directly as the reward. If coverage is zero, the reward is
+  ``per_step_penalty``. ``object_at_goal_reward`` is ignored.
 
-  - if ``lean_pose=True``: ``object_at_goal_reward`` given when the object reaches its goal position without any collisions (default: +1.0)
-  - if ``lean_pose=False``: The coverage achieved in the current timestep without any collisions, if ``use_sparse_pose_reward=False`` (``object_at_goal_reward`` is ignored),
-    which is the default. Otherwise (``use_sparse_pose_reward=True``), ``object_at_goal_reward`` given when the object reaches its goal position without any collisions (default: +1.0).
-- **Collision penalty** (``collision_penalty``, default: -10.0): Applied when a collision occurs
-- **Step penalty** (``per_step_penalty``, default: -0.01): Small negative reward applied at each timestep to encourage efficiency
+The step penalty is therefore a fallback reward, not an additional penalty
+subtracted from every reward.
+
+An optional ``precision_bonus`` adds an extra reward in dense pose learning:
+
+- No bonus is added at coverage <= 0.8.
+- Between coverage 0.8 and ``min_coverage``, the bonus increases linearly from
+  zero to ``precision_bonus``.
+- At coverage >= ``min_coverage``, the total additional bonus is
+  ``2 * precision_bonus``.
+
+The precision bonus defaults to 0.0, requires ``min_coverage > 0.8``, and is
+never added when a collision occurs.
 
 Goal achievement criteria:
 
@@ -144,12 +190,16 @@ When the environment is reset, the following randomization occurs:
 3. **Mover placement**: Initial positions are sampled ensuring collision-free placement
 4. **Collision avoidance**: The system ensures sufficient distance between movers and objects, and between object start/goal positions
 
-The reset process includes validation to ensure:
+For automatically sampled positions, the reset process applies the following checks:
 
 - No initial collisions between movers and walls, i.e. each mover is above a tile
 - No initial collisions between movers and the object
 - Sufficient space for movers to maneuver around the object
 - Minimum distance between object start and goal positions
+
+Explicit position overrides in ``reset(options=...)`` are applied directly and
+can bypass parts of the automatic sampling checks. Their validity must therefore
+be ensured by the caller.
 
 Object Shapes
 -------------
@@ -173,7 +223,8 @@ The environment supports ten different object shapes:
 
    Overview of the ten object types.
 
-In the default configuration, all object parameters are fixed, and the default object is a square box.
+By default, the object type is fixed to a square box, and its dimensions and mass
+are fixed. Start and goal orientations are randomized at reset.
 To use the environment with another fixed object shape, set ``object_type`` to one of the strings listed above.
 Alternatively, pass a nonempty list such as ``object_type=['t_shape', 'e_shape', 'triangle']``.
 Each reset samples uniformly over the list entries using the environment RNG; consecutive episodes may use the same type.
@@ -184,9 +235,9 @@ Strings and single-entry lists use the same seeded sampling behavior. Empty list
 reset overrides are rejected with assertions. The currently selected type is available as ``env.unwrapped.object_type``
 when using Gymnasium wrappers.
 
-These object shapes are parameterized with min and max values (min, max), and the environment automatically 
-selects new object parameters at random if min < max applies for a parameter range. The parameter ranges can 
-be changed by setting new values using ``object_ranges``. 
+These object shapes are parameterized with min and max values (min, max), and the environment automatically
+selects new object parameters at random if min < max applies for a parameter range. The parameter ranges can
+be changed by setting new values using ``object_ranges``.
 
 The following object parameters can be configured:
 
@@ -250,7 +301,10 @@ described in the `documentation <https://stable-baselines3.readthedocs.io/en/mas
         replay_buffer_kwargs={'copy_info_dict': True},
         verbose=1
     )
-    model.learn(total_timesteps=int(1e6))
+    try:
+        model.learn(total_timesteps=int(1e6))
+    finally:
+        env.close()
 
 
 Version History

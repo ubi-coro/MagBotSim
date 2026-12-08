@@ -2440,8 +2440,8 @@ def test_profile_frame_multi_agent_initialization():
         assert env.agents == env.possible_agents == env.mover_names
     finally:
         env.close()
-        
-        
+
+
 @pytest.mark.parametrize('shape, size', [('circle', 0.11), ('box', np.array([0.08, 0.08]))])
 def test_mover_collision_all_pairs_equals_spatial_hash(shape, size):
     env = BasicMagBotEnv(layout_tiles=np.ones((4, 4)), num_movers=6, collision_params={'shape': shape, 'size': size})

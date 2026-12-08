@@ -4,6 +4,7 @@ Beckhoff
 beckhoff
 benchmarking
 changelog
+centric
 Centric
 dimensionality
 DoF
