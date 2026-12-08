@@ -9,7 +9,7 @@ the yaw error, the distance to the goal, the absolute yaw error and the coverage
 ``StateBasedPushTEnvXPlanar-v0``, which uses these observations.
 
 Hindsight experience replay (HER) relabels stored transitions with other goals. Stable-Baselines3's ``HerReplayBuffer`` replaces
-only ``desired_goal`` and recomputes the reward; it does not change ``observation``. The goal features of a relabelled transition
+only ``desired_goal`` and recomputes the reward; it does not change ``observation``. The goal features of a relabeled transition
 would then still describe the goal the episode was collected with. To recompute them, the environment provides
 ``relabel_observation``:
 
@@ -25,7 +25,7 @@ episode, which holds for the letter-pushing environments with fixed ``object_ran
 Using it with Stable-Baselines3
 -------------------------------
 
-``HerReplayBuffer`` sets the new ``desired_goal`` of a relabelled transition and then passes the observation and the next
+``HerReplayBuffer`` sets the new ``desired_goal`` of a relabeled transition and then passes the observation and the next
 observation through ``_normalize_obs``. A subclass that recomputes the goal features there is enough:
 
 .. code-block:: python
@@ -39,7 +39,7 @@ observation through ``_normalize_obs``. A subclass that recomputes the goal feat
 
 
     class GoalFeatureHerReplayBuffer(HerReplayBuffer):
-        """HerReplayBuffer that recomputes the goal features of the observations for their (possibly relabelled) goals."""
+        """HerReplayBuffer that recomputes the goal features of the observations for their (possibly relabeled) goals."""
 
         def _normalize_obs(self, obs, env=None):
             obs = dict(obs)
@@ -50,7 +50,7 @@ observation through ``_normalize_obs``. A subclass that recomputes the goal feat
 
 
     env = gym.make('StateBasedPushTEnvXPlanar-v0', render_mode=None)
-    # copy_info_dict=True: the collision information is taken from the info dict when a relabelled reward is computed
+    # copy_info_dict=True: the collision information is taken from the info dict when a relabeled reward is computed
     model = SAC(
         policy='MultiInputPolicy',
         env=env,

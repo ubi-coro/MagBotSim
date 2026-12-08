@@ -135,7 +135,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         gap between its collision shape and the object, the object's nearest outline point (object frame), and the free distance
         of its collision shape in 8 directions. Requires ``learn_pose=True``, ``learn_jerk=False`` and
         ``learn_mover_c_rotation=False``. Note: the goal features are computed from ``desired_goal``, so they must be recomputed
-        if a transition is relabelled with another goal (hindsight experience replay).
+        if a transition is relabeled with another goal (hindsight experience replay).
     """
 
     def __init__(
