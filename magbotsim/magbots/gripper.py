@@ -1223,7 +1223,7 @@ class GripperMagBotsAPM4330:
         :param c_turns: integer or integer array of shape (num_samples,), defaults to 0. Returns ``c_raw + 2*pi*c_turns``,
             where ``c_raw`` is in [-pi, pi].
         :return: gripper poses (x,y,z,a,b,c,finger_distance), shape (num_samples,7); positions and pad distance in m, Euler angles in rad
-        :raises ValueError: if c_turns is noninteger or mover heights are nonfinite or differ from the first by more than 1e-9 m
+        :raises ValueError: if c_turns is non-integer or mover heights are non-finite or differ from the first by more than 1e-9 m
         """
         if not np.all(np.mod(c_turns, 1) == 0):
             raise ValueError('[Gripper MagBot]: The number of full turns of the gripper c-rotation (c_turns) must be an integer.')

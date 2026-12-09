@@ -710,7 +710,7 @@ class SixDPlatformMagBotsAPM4330:
 
         :param mover_poses: poses in alpha-/beta-mover order, shape (num_samples,2,6); positions in m, Euler angles (xyz) in rad
         :return: platform poses (x,y,z,a,b,c), shape (num_samples,6); positions in m, Euler angles (xyz) in rad
-        :raises ValueError: if mover flight altitudes are nonfinite or differ by more than 1e-9 m within a sample
+        :raises ValueError: if mover flight altitudes are non-finite or differ by more than 1e-9 m within a sample
         """
         num_samples = mover_poses.shape[0]
         c_m = mover_poses[:, :, 5]
