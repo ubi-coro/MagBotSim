@@ -1208,6 +1208,8 @@ class GripperMagBotsAPM4330:
         """Calculate batched gripper poses from mover poses assuming an ideal, rigid mechanism.
         Unlike ``get_gripper_pose``, this returns a geometric prediction rather than a measured simulation pose.
         Requires continuous (unwrapped) mover c-rotations and finger calibration from ``update_cached_mujoco_data``.
+        All three mover heights must be finite and match the first within 1e-9 m (absolute tolerance); the first height is used.
+        Different samples may have different shared heights.
 
         ``c_turns`` selects the gripper's full turns and also affects b-rotation and finger distance. For a known continuous
         ``c_reference``, use the actual raw angle to handle the ambiguous sign at +/-pi correctly::
@@ -1221,6 +1223,7 @@ class GripperMagBotsAPM4330:
         :param c_turns: integer or integer array of shape (num_samples,), defaults to 0. Returns ``c_raw + 2*pi*c_turns``,
             where ``c_raw`` is in [-pi, pi].
         :return: gripper poses (x,y,z,a,b,c,finger_distance), shape (num_samples,7); positions and pad distance in m, Euler angles in rad
+        :raises ValueError: if c_turns is noninteger or mover heights are nonfinite or differ from the first by more than 1e-9 m
         """
         if not np.all(np.mod(c_turns, 1) == 0):
             raise ValueError('[Gripper MagBot]: The number of full turns of the gripper c-rotation (c_turns) must be an integer.')
@@ -1231,7 +1234,9 @@ class GripperMagBotsAPM4330:
         c_m0 = mover_poses[:, 0, 5]
         c_m1 = mover_poses[:, 1, 5]
         c_m2 = mover_poses[:, 2, 5]
-        z_m = 0.5 * (mover_poses[:, 0, 2] + mover_poses[:, 1, 2])
+        z_m = mover_poses[:, 0, 2]
+        if not np.all(np.isfinite(mover_poses[:, :, 2])) or not np.allclose(mover_poses[:, :, 2], z_m[:, None], atol=1e-9, rtol=0):
+            raise ValueError('[Gripper MagBot]: Mover flight altitudes must be finite and match the first within 1e-9 m per sample.')
 
         # distance between mover 0 and mover 1
         d_m01 = np.linalg.norm(xy_m0 - xy_m1, ord=2, axis=1)

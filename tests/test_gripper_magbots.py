@@ -320,6 +320,30 @@ def test_gripper_fk_single_sample(gripper_magbots):
     assert np.allclose(gripper_pose, gripper_pose_d)
 
 
+@pytest.mark.parametrize('height_delta', [0.0, -5e-10, 5e-10])
+def test_gripper_fk_uses_first_mover_height(gripper_magbots, height_delta):
+    """Use the first mover's height per sample, allowing roundoff and different shared heights between samples."""
+    desired = np.array([[0.5, 0.5, 0.38, -0.3, -0.2, 0.2, 0.01], [1.5, 0.7, 0.36, -0.4, 0.3, -0.4, 0.012]])
+    movers = gripper_magbots.gripperSetPose2MoverSetPose(desired.copy(), z_m=np.array([0.001, 0.003]))
+    movers[:, 1:, 2] += height_delta
+
+    actual = gripper_magbots.moverSetPose2GripperSetPose(movers)
+
+    # Tight tolerance distinguishes the first mover's height from averaging the perturbed heights.
+    np.testing.assert_allclose(actual, desired, atol=1e-14, rtol=0)
+
+
+@pytest.mark.parametrize('mover_index, height_delta', [(0, 2e-9), (1, -2e-9), (2, 2e-9), (2, np.nan), (2, np.inf)])
+def test_gripper_fk_rejects_different_mover_heights(gripper_magbots, mover_index, height_delta):
+    """Reject height mismatches in any of the three movers and nonfinite heights, including in later samples."""
+    desired = np.tile([0.5, 0.5, 0.38, -0.3, 0.2, 0.0, 0.01], (2, 1))
+    movers = gripper_magbots.gripperSetPose2MoverSetPose(desired, z_m=np.array([0.001, 0.003]))
+    movers[1, mover_index, 2] += height_delta
+
+    with pytest.raises(ValueError, match='flight altitudes'):
+        gripper_magbots.moverSetPose2GripperSetPose(movers)
+
+
 def _gripper_c_turns(mover_poses: np.ndarray, c_reference: np.ndarray) -> np.ndarray:
     """Apply the documented turn-count formula relative to the actual mover-derived raw angle."""
     xy_p = 0.5 * (mover_poses[:, 0, :2] + mover_poses[:, 1, :2])
