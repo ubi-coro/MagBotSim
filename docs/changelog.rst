@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a10 (2026-12-09)
+Pre-Release v1.4.0a12 (2026-12-09)
 ----------------------------------
 
 General
@@ -28,14 +28,21 @@ General
     - Optimize mover control, collision checks, rectangle vertex calculations, and dynamics limiting.
     - Prevent unintended changes to MuJoCo body positions.
     - Fix object coverage calculations and reset goal initialization.
+    - Added ``require_mover_clearance`` to pushing environments. By default, sampled object start and goal poses leave conservative room for movers to pass. 
+      Disabling it allows poses closer to outer boundaries and holes while keeping the full object footprint inside the system.
+    - Explicit reset poses supplied through ``options`` override the additional clearance requirement while preserving collision checks, boundary containment, 
+      and the minimum object–goal distance.
+    - Added `mover_boundary_distances`, `object_boundary_distance`, and `object_goal_boundary_distance` to the info dictionary. 
+      Values measure the minimum footprint-to-boundary distance, including holes, and return zero at contact or beyond the boundary.
+    - Add ``precision_ramp_start`` (default: 0.8) and ``max_reset_attempts`` (default: 1000) as constructor arguments across pushing
+      environments and their benchmark variants.
 8. Added forward kinematics (purely geometric, assuming an ideal, rigid mechanism) for the Gripper and 6D-Platform MagBots:
-    - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose (including the distance between the finger
-      pads) from the mover poses. ``finger_angle_to_distance()`` converts a finger (jaw) angle to the distance between the finger pads,
-      i.e. the inverse of ``finger_distance_to_angle()``. Since the mover poses determine the gripper c-rotation only up to full
-      turns, these must be specified (``c_turns``) for gripper c-rotations beyond +/-pi.
+    - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose, including finger distance, from mover poses
+      with continuous (unwrapped) mover c-rotations. ``c_turns`` specifies full turns relative to the raw angle from the mover positions.
+      ``finger_angle_to_distance()`` provides an approximate inverse of ``finger_distance_to_angle()`` using the finger calibration.
     - ``SixDPlatformMagBotsAPM4330.moverSetPose2PlatformSetPose()`` calculates the platform pose from the mover poses.
-      ``moverDist2PlatformZPos()`` calculates the platform z-position from the mover distance, i.e. the inverse of
-      ``platformZPos2MoverDist()``.
+      ``moverDist2PlatformZPos()`` calculates platform heights from mover distances and heights. It clips distances to the allowed
+      range and requires both input arrays to have the same shape.
 9. Added a flexible coupling between movers and MagBots (``MagBotMoverCoupling``), used by both MagBot classes:
     - ``GripperMagBotsAPM4330`` and ``SixDPlatformMagBotsAPM4330`` require the number of movers in the environment (``num_movers``,
       second argument).

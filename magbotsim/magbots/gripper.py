@@ -1207,33 +1207,25 @@ class GripperMagBotsAPM4330(MagBotMoverCoupling):
         return mover_pose_euler_d
 
     def moverSetPose2GripperSetPose(self, mover_poses: np.ndarray, c_turns: np.ndarray | int = 0) -> np.ndarray:
-        """Calculate the gripper pose from the mover poses (forward kinematics), i.e. the inverse of ``gripperSetPose2MoverSetPose``.
-        This method is vectorized and can therefore calculate gripper poses for multiple MagBots.
+        """Calculate batched gripper poses from mover poses assuming an ideal, rigid mechanism.
+        Unlike ``get_gripper_pose``, this returns a geometric prediction rather than a measured simulation pose.
+        Requires continuous (unwrapped) mover c-rotations and finger calibration from ``update_cached_mujoco_data``.
+        All three mover heights must be finite and match the first within 1e-9 m (absolute tolerance); the first height is used.
+        Different samples may have different shared heights.
 
-        .. note::
-            This method is the purely geometric calculation of the MagBot's mechanics, i.e. it returns the gripper pose that results
-            from the given mover poses under the assumption of an ideal, rigid mechanism. This is not the same as the gripper pose
-            returned by ``get_gripper_pose``, which is measured in the simulation and therefore influenced by the movers' impedance
-            controllers, the compliance of the mechanism, and contacts.
+        ``c_turns`` selects the gripper's full turns and also affects b-rotation and finger distance. For a known continuous
+        ``c_reference``, use the actual raw angle to handle the ambiguous sign at +/-pi correctly::
 
-        The mover c-rotations must be specified as continuous Euler angles, as returned by ``gripperSetPose2MoverSetPose``, i.e. they
-        must not be wrapped to (-pi, pi], e.g. as a result of a conversion from quaternions. The finger distance calibration must be
-        available, i.e. ``update_cached_mujoco_data`` must have been called.
+            xy_p = 0.5 * (mover_poses[:, 0, :2] + mover_poses[:, 1, :2])
+            offset = mover_poses[:, 1, :2] - xy_p
+            c_raw = np.arctan2(offset[:, 1], offset[:, 0])
+            c_turns = np.rint((c_reference - c_raw) / (2 * np.pi)).astype(int)
 
-        The gripper c-rotation is calculated from the mover positions, which determine it only up to full turns. Its full turns
-        (``c_turns``) must therefore be specified if it is not in (-pi, pi]: since the gear ratios between the mover c-rotations and the
-        gripper's b-rotation and finger are not exactly 1, mover poses of a gripper that is rotated by an additional full turn are
-        identical, but its b-rotation and finger distance differ. The x,y,z-position and the a-rotation are not affected.
-
-        :param mover_poses: the mover poses (rotation specified as Euler angles (xyz) in rad). Shape: (num_samples,3,6)
-            [:,0,:]: poses for the mover attached to connection 0; [:,1,:]: poses for the mover attached to connection 1;
-            [:,2,:]: poses for the mover attached to connection 2
-        :param c_turns: the number of full turns of the gripper c-rotation, defaults to 0, i.e. the gripper c-rotation is in (-pi, pi].
-            Either a numpy array containing an individual integer value for each sample (shape: (num_samples,)) or a single integer
-            value. The calculated gripper c-rotation is in (-pi, pi] + 2*pi*c_turns, i.e. ``c_turns = round(c / (2*pi))`` for a gripper
-            c-rotation c.
-        :return: the gripper poses (rotation specified as Euler angles (xyz) in rad). Shape: (num_samples,7)
-            (representation: (x,y,z,a,b,c,finger_distance)). The 7th entry is the distance between the two finger pads in m.
+        :param mover_poses: poses in connection order 0, 1, 2, shape (num_samples,3,6); positions in m, Euler angles (xyz) in rad
+        :param c_turns: integer or integer array of shape (num_samples,), defaults to 0. Returns ``c_raw + 2*pi*c_turns``,
+            where ``c_raw`` is in [-pi, pi].
+        :return: gripper poses (x,y,z,a,b,c,finger_distance), shape (num_samples,7); positions and pad distance in m, Euler angles in rad
+        :raises ValueError: if c_turns is non-integer or mover heights are non-finite or differ from the first by more than 1e-9 m
         """
         if not np.all(np.mod(c_turns, 1) == 0):
             raise ValueError('[Gripper MagBot]: The number of full turns of the gripper c-rotation (c_turns) must be an integer.')
@@ -1244,7 +1236,9 @@ class GripperMagBotsAPM4330(MagBotMoverCoupling):
         c_m0 = mover_poses[:, 0, 5]
         c_m1 = mover_poses[:, 1, 5]
         c_m2 = mover_poses[:, 2, 5]
-        z_m = 0.5 * (mover_poses[:, 0, 2] + mover_poses[:, 1, 2])
+        z_m = mover_poses[:, 0, 2]
+        if not np.all(np.isfinite(mover_poses[:, :, 2])) or not np.allclose(mover_poses[:, :, 2], z_m[:, None], atol=1e-9, rtol=0):
+            raise ValueError('[Gripper MagBot]: Mover flight altitudes must be finite and match the first within 1e-9 m per sample.')
 
         # distance between mover 0 and mover 1
         d_m01 = np.linalg.norm(xy_m0 - xy_m1, ord=2, axis=1)

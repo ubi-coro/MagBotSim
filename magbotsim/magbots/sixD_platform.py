@@ -672,14 +672,17 @@ class SixDPlatformMagBotsAPM4330(MagBotMoverCoupling):
     def moverDist2PlatformZPos(self, mover_dist: np.ndarray, mover_z: np.ndarray) -> np.ndarray:
         """Calculate the platform z-position from the distance between the two movers, i.e. the inverse of ``platformZPos2MoverDist``.
         This method is vectorized and can therefore calculate platform z-positions for multiple MagBots. The mover distances are
-        clipped to the minimum and maximum possible mover distances.
+        clipped to the minimum and maximum possible mover distances. Both inputs must have the same shape.
 
         :param mover_dist: the distances between the two movers of each MagBot (projection to the x,y-plane).
             Shape: (num_samples,) or (num_samples,1)
         :param mover_z: the mover z-pos (corresponds to the distance between the tile surface and the bottom of a mover).
             Shape: (num_samples,) or (num_samples,1)
         :return: the platform z-positions. Shape: (num_samples,) or (num_samples,1) depending on the input shapes
+        :raises ValueError: if the input shapes differ
         """
+        if mover_dist.shape != mover_z.shape:
+            raise ValueError('[6D Platform MagBot]: Mover distances and mover heights must have the same shape.')
         mover_dist = np.clip(mover_dist, self.min_dist_movers_m, self.max_dist_movers_m)
         return mover_z + self.platform_z_offset_m + np.sqrt(self.link_length_m**2 - np.power(mover_dist / 2 - self.mover_dist_offset_m, 2))
 
@@ -721,32 +724,26 @@ class SixDPlatformMagBotsAPM4330(MagBotMoverCoupling):
         return mover_pose_euler_d
 
     def moverSetPose2PlatformSetPose(self, mover_poses: np.ndarray) -> np.ndarray:
-        """Calculate the platform pose from the mover poses (forward kinematics), i.e. the inverse of ``platformSetPose2MoverSetPose``.
-        This method is vectorized and can therefore calculate platform poses for multiple MagBots.
+        """Calculate batched platform poses from mover XY positions, heights and c-rotations, reversing ``platformSetPose2MoverSetPose``.
+        Assumes an ideal, rigid mechanism; unlike ``get_platform_pose``, this returns a geometric prediction rather than a measured
+        simulation pose.
 
-        .. note::
-            This method is the purely geometric calculation of the MagBot's mechanics, i.e. it returns the platform pose that results
-            from the given mover poses under the assumption of an ideal, rigid mechanism. This is not the same as the platform pose
-            returned by ``get_platform_pose``, which is measured in the simulation and therefore influenced by the movers' impedance
-            controllers, the compliance of the mechanism, and contacts.
+        Each mover pair must have finite flight altitudes equal within 1e-9 m (absolute tolerance); the first mover's height is used.
+        Different samples may have different shared heights. Mover distance is clipped to its configured limits; a/b are clipped to
+        ``[-max_platform_rot_ab, max_platform_rot_ab]``. The c-rotation is returned in [-pi, pi].
 
-        The platform pose is determined by the x,y-positions and the c-rotations (rotation around the z-axis) of the two movers.
-        The mean z-position of the two movers is used as the mover flight altitude. The mover distance is clipped to the minimum and
-        maximum possible mover distances, and the platform's a- and b-rotations are clipped to the maximum platform rotation
-        (``max_platform_rot_ab``). The calculated platform c-rotation is in (-pi, pi].
-
-        :param mover_poses: the mover poses (rotation specified as Euler angles (xyz) in rad). Shape: (num_samples,2,6)
-            [:,0,:]: poses for the mover that controls the platform's alpha-rotation; [:,1,:]: poses for the mover that controls the
-            platform's beta-rotation
-        :return: the platform poses (rotation specified as Euler angles (xyz) in rad). Shape: (num_samples,6)
-            (representation: (x,y,z,a,b,c))
+        :param mover_poses: poses in alpha-/beta-mover order, shape (num_samples,2,6); positions in m, Euler angles (xyz) in rad
+        :return: platform poses (x,y,z,a,b,c), shape (num_samples,6); positions in m, Euler angles (xyz) in rad
+        :raises ValueError: if mover flight altitudes are non-finite or differ by more than 1e-9 m within a sample
         """
         num_samples = mover_poses.shape[0]
         c_m = mover_poses[:, :, 5]
 
         xy_m_a = mover_poses[:, 0, :2]
         xy_m_b = mover_poses[:, 1, :2]
-        mover_z = 0.5 * (mover_poses[:, 0, 2] + mover_poses[:, 1, 2])
+        mover_z = mover_poses[:, 0, 2]
+        if not np.all(np.isfinite(mover_poses[:, :, 2])) or not np.allclose(mover_z, mover_poses[:, 1, 2], atol=1e-9, rtol=0):
+            raise ValueError('[6D Platform MagBot]: Mover flight altitudes must be finite and equal within 1e-9 m per sample.')
 
         platform_pose = np.zeros((num_samples, 6))
         # platform xyz-pos
