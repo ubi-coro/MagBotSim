@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a8 (2026-12-08)
+Pre-Release v1.4.0a9 (2026-12-09)
 ---------------------------------
 
 General
@@ -28,6 +28,12 @@ General
     - Optimize mover control, collision checks, rectangle vertex calculations, and dynamics limiting.
     - Prevent unintended changes to MuJoCo body positions.
     - Fix object coverage calculations and reset goal initialization.
+    - Added ``require_mover_clearance`` to pushing environments. By default, sampled object start and goal poses leave conservative room for movers to pass. 
+      Disabling it allows poses closer to outer boundaries and holes while keeping the full object footprint inside the system.
+    - Explicit reset poses supplied through ``options`` override the additional clearance requirement while preserving collision checks, boundary containment, 
+      and the minimum object–goal distance.
+    - Added `mover_boundary_distances`, `object_boundary_distance`, and `object_goal_boundary_distance` to the info dictionary. 
+      Values measure the minimum footprint-to-boundary distance, including holes, and return zero at contact or beyond the boundary.
 
 Bug Fixes
 ^^^^^^^^^

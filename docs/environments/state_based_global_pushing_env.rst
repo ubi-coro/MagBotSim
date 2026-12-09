@@ -190,16 +190,41 @@ When the environment is reset, the following randomization occurs:
 3. **Mover placement**: Initial positions are sampled ensuring collision-free placement
 4. **Collision avoidance**: The system ensures sufficient distance between movers and objects, and between object start/goal positions
 
-For automatically sampled positions, the reset process applies the following checks:
+All position inputs and samples are center coordinates. Reset checks the complete
+footprints, including their orientations, against outer edges and holes caused by
+missing tiles. It ensures:
 
 - No initial collisions between movers and walls, i.e. each mover is above a tile
 - No initial collisions between movers and the object
-- Sufficient space for movers to maneuver around the object
-- Minimum distance between object start and goal positions
+- Object start and goal footprints lie fully inside the system
+- More than 0.15 m between object start and goal centers
 
-Explicit position overrides in ``reset(options=...)`` are applied directly and
-can bypass parts of the automatic sampling checks. Their validity must therefore
-be ensured by the caller.
+``require_mover_clearance=True`` (default) additionally reserves conservative room
+for the largest mover, including its safety margins, around both sampled object
+and goal footprints. Set it to ``False`` to also allow near-edge poses; interior
+poses remain possible in both modes. Mover boundary constraints stay unchanged.
+
+``reset(options=...)`` accepts ``object_xy_start_pos``, ``object_xy_goal_pos``
+(each shape ``(2,)``), and ``mover_xy_start_pos`` (shape ``(num_movers, 2)``).
+Fixed object/goal positions override only the extra passage clearance. They must
+still pass containment, collision and minimum start-to-goal distance checks;
+missing positions are sampled. Movers may overlap the virtual goal footprint.
+Invalid fixed poses or unsuccessful bounded sampling raise ``ValueError``.
+
+Boundary Distances in Info
+--------------------------
+
+Both ``reset()`` and ``step()`` report these distances in meters:
+
+- ``mover_boundary_distances``: one value per mover, in mover order.
+- ``object_boundary_distance``: the current object's distance.
+- ``object_goal_boundary_distance``: the object's distance at its goal pose.
+
+Each value is the smallest distance from the actual footprint to any outer or
+hole boundary, accounting for size and yaw, without observation noise or added
+safety margins. These are **not center distances**. Contact or any part extending
+outside the system gives ``0``. The goal uses the object footprint even when its
+visible marker is a sphere.
 
 Object Shapes
 -------------

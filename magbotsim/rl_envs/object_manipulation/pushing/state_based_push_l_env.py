@@ -85,6 +85,7 @@ class StateBasedPushLEnv(StateBasedGlobalPushingEnv):
     :param use_profile_frame: whether to add the collision-enabled profile frame, defaults to False
     :param precision_bonus: see :class:`StateBasedGlobalPushingEnv`, defaults to 0.0 (off)
     :param object_centric_obs: see :class:`StateBasedGlobalPushingEnv`, defaults to False
+    :param require_mover_clearance: see :class:`StateBasedGlobalPushingEnv`, defaults to True
     """
 
     def __init__(
@@ -121,6 +122,7 @@ class StateBasedPushLEnv(StateBasedGlobalPushingEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=num_movers,
@@ -157,6 +159,7 @@ class StateBasedPushLEnv(StateBasedGlobalPushingEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -195,6 +198,7 @@ class StateBasedPushLEnvB0(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[0],
@@ -229,6 +233,7 @@ class StateBasedPushLEnvB0(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -267,6 +272,7 @@ class StateBasedPushLEnvB1(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[1],
@@ -301,6 +307,7 @@ class StateBasedPushLEnvB1(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -339,6 +346,7 @@ class StateBasedPushLEnvB2(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[2],
@@ -373,6 +381,7 @@ class StateBasedPushLEnvB2(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -411,6 +420,7 @@ class StateBasedPushLEnvB3(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[3],
@@ -445,6 +455,7 @@ class StateBasedPushLEnvB3(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -483,6 +494,7 @@ class StateBasedPushLEnvB4(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[4],
@@ -517,6 +529,7 @@ class StateBasedPushLEnvB4(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -555,6 +568,7 @@ class StateBasedPushLEnvB5(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[5],
@@ -589,6 +603,7 @@ class StateBasedPushLEnvB5(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -627,6 +642,7 @@ class StateBasedPushLEnvB6(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[6],
@@ -661,6 +677,7 @@ class StateBasedPushLEnvB6(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -699,6 +716,7 @@ class StateBasedPushLEnvB7(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[7],
@@ -733,6 +751,7 @@ class StateBasedPushLEnvB7(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -771,6 +790,7 @@ class StateBasedPushLEnvB8(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[8],
@@ -805,6 +825,7 @@ class StateBasedPushLEnvB8(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )
 
 
@@ -843,6 +864,7 @@ class StateBasedPushLEnvB9(StateBasedPushLEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[9],
@@ -877,4 +899,5 @@ class StateBasedPushLEnvB9(StateBasedPushLEnv):
             use_profile_frame=use_profile_frame,
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
+            require_mover_clearance=require_mover_clearance,
         )

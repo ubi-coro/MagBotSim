@@ -5,17 +5,17 @@
 from collections import OrderedDict
 from collections.abc import MutableMapping
 from typing import Any
+from xml.etree import ElementTree
 
 import gymnasium as gym
 import mujoco
 import numpy as np
 import shapely
 import shapely.geometry as sg
-from gymnasium import logger
 from shapely.ops import nearest_points
 
 from magbotsim import BasicMagBotSingleAgentEnv, MoverImpedanceController
-from magbotsim.utils import benchmark_utils, mujoco_utils
+from magbotsim.utils import benchmark_utils, geometry_2D_utils, mujoco_utils
 
 DEFAULT_OBJECT_TYPES = [
     'square_box',
@@ -42,6 +42,8 @@ RAY_DIRECTIONS = np.round(np.stack([np.cos(np.arange(8) * np.pi / 4), np.sin(np.
 RAY_MAX = 1.0  # [m]
 RAY_SCALE = 0.2  # [m] observed: tanh(free distance / RAY_SCALE)
 GAP_SCALE = 0.02  # [m] observed: tanh(gap / GAP_SCALE)
+BOUNDARY_EPS = 1e-10  # [m] reject touching reset footprints despite floating-point roundoff
+MAX_RESET_ATTEMPTS = 1000
 
 
 class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
@@ -136,6 +138,9 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         of its collision shape in 8 directions. Requires ``learn_pose=True``, ``learn_jerk=False`` and
         ``learn_mover_c_rotation=False``. Note: the goal features are computed from ``desired_goal``, so they must be recomputed
         if a transition is relabeled with another goal (hindsight experience replay).
+    :param require_mover_clearance: reserve room for every mover around sampled object start and goal footprints, defaults to True.
+        False also allows near-edge poses. Outer edges and missing tiles count as boundaries. Explicit center positions in reset
+        options override this extra clearance, but must still satisfy collision, containment and object-to-goal distance checks.
     """
 
     def __init__(
@@ -174,6 +179,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         use_profile_frame: bool = False,
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
+        require_mover_clearance: bool = True,
     ) -> None:
         self.num_movers = num_movers
         self.learn_jerk = learn_jerk
@@ -182,6 +188,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.early_termination_steps = early_termination_steps
         self.precision_bonus = precision_bonus
         self.object_centric_obs = object_centric_obs
+        self.require_mover_clearance = require_mover_clearance
         assert precision_bonus >= 0
         assert not precision_bonus or (learn_pose and not use_sparse_pose_reward and min_coverage > PRECISION_RAMP_START)
         assert not object_centric_obs or (learn_pose and not (learn_jerk or learn_mover_c_rotation))
@@ -211,7 +218,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
         # Episode-level Shapely cache (learn_pose=True only).
         # Both the object shape and the desired-goal pose are fixed for the duration
-        # of an episode, so we build these polygons once in _reset_callback and reuse
+        # of an episode, so we build these polygons in reload_model and reuse
         # them every step instead of rebuilding from scratch each time.
         self._episode_base_poly: sg.Polygon | sg.MultiPolygon | None = None
         self._episode_goal_poly: sg.Polygon | sg.MultiPolygon | None = None
@@ -288,24 +295,17 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             - safety_margin
         )
 
-        # minimum and maximum possible object (x,y)-positions
-        actual_safety_margin = safety_margin + 0.02
-
-        self.object_min_xy_pos = self.min_xy_pos + actual_safety_margin
-        self.object_max_xy_pos = self.max_xy_pos - actual_safety_margin
-
-        self.object_goal_min_xy_pos = self.min_xy_pos + actual_safety_margin
-        self.object_goal_max_xy_pos = self.max_xy_pos - actual_safety_margin
+        self._cache_system_boundary()
+        self._cache_mover_footprints()
+        self._cache_object_footprint()
 
         # observation space
         if not self.learn_pose:
-            low_goals = np.zeros(2)
-            high_goals = self.max_xy_pos
+            low_goals = self._system_min_xy.copy()
+            high_goals = self._system_max_xy.copy()
         else:
-            low_goals = np.array([0, 0, -1, -1])
-            high_goals = np.array(
-                [np.max(self.x_pos_tiles) + (self.tile_size[0] / 2), np.max(self.y_pos_tiles) + (self.tile_size[1] / 2), 1, 1]
-            )
+            low_goals = np.r_[self._system_min_xy, -1, -1]
+            high_goals = np.r_[self._system_max_xy, 1, 1]
 
         self.observation_space = gym.spaces.Dict(
             {
@@ -352,7 +352,6 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
         self.reload_model()
 
-        self._update_min_mover_object_dist()
         self.min_object_goal_dist = 0.15
 
         # corrective movements
@@ -365,13 +364,287 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.num_elapsed_cycles = 0
         self.success_counter = 0
 
-    def _update_min_mover_object_dist(self) -> None:
-        """Update the reset clearance for the current object dimensions."""
-        max_side = self.object_radius if self.object_type == 'cylinder' else max(self.object_width, self.object_height)
-        max_size = self.mover_size.max(axis=0) if self.mover_size.ndim == 2 else self.mover_size
-        side_coll = np.linalg.norm(max_side + max_size[:2], ord=2)
-        c_offset = self.c_size + self.c_size_offset if self.c_shape == 'circle' else np.linalg.norm(self.c_size + self.c_size_offset, ord=2)
-        self.min_mover_object_dist = np.maximum(side_coll, c_offset)
+    def _cache_system_boundary(self) -> None:
+        """Cache the union of tiles, including holes, using shared grid edges to avoid numerical cracks."""
+        origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
+        x_edges = origin[0] + np.arange(self.layout_tiles.shape[0] + 1) * 2 * self.tile_size[0]
+        y_edges = origin[1] + np.arange(self.layout_tiles.shape[1] + 1) * 2 * self.tile_size[1]
+        i, j = np.nonzero(self.layout_tiles)
+        self._system_surface = shapely.union_all(shapely.box(x_edges[i], y_edges[j], x_edges[i + 1], y_edges[j + 1])).simplify(0)
+        self._system_boundary = self._system_surface.boundary
+        shapely.prepare(self._system_surface)
+        bounds = self._system_surface.bounds
+        self._system_min_xy = np.array(bounds[:2])
+        self._system_max_xy = np.array(bounds[2:])
+        # Bound the scalar loop's cost; complex layouts retain the general geometry path.
+        missing = [part for part in shapely.get_parts(sg.box(*bounds).difference(self._system_surface)) if not part.is_empty]
+        self._missing_boundary_boxes = (
+            [part.bounds for part in missing] if len(missing) <= 8 and all(part.equals(sg.box(*part.bounds)) for part in missing) else None
+        )
+        # Larger mover/region batches are faster with vectorized geometry than scalar Python loops.
+        self._use_axis_aligned_mover_boundary = (
+            self._missing_boundary_boxes is not None and self.num_movers * (1 + len(self._missing_boundary_boxes)) <= 24
+        )
+
+    @staticmethod
+    def _yaw(qpos: np.ndarray) -> float:
+        """Extract planar yaw from an unmodified simulation pose."""
+        w, x, y, z = qpos[3:7]
+        return np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+    @staticmethod
+    def _place_footprint(footprint: sg.base.BaseGeometry, xy: np.ndarray, yaw: float) -> sg.base.BaseGeometry:
+        """Transform a cached footprint from body coordinates to world coordinates."""
+        c, s = np.cos(yaw), np.sin(yaw)
+        return shapely.affinity.affine_transform(footprint, [c, -s, s, c, *xy])
+
+    def _object_footprint_key(self) -> tuple[str, float, float, float, float]:
+        """Return the parameters that define the object's local planar geometry."""
+        return (self.object_type, self.object_width, self.object_height, self.object_radius, self.object_segment_width)
+
+    def _cache_object_footprint(self) -> None:
+        """Build local geometry from the current object parameters and record its cache key."""
+        self._object_footprint_radius = self.object_radius if self.object_type == 'cylinder' else 0.0
+        self._object_box_half_size = (
+            (self.object_width, self.object_width if self.object_type == 'square_box' else self.object_height)
+            if self.object_type in {'square_box', 'box'}
+            else None
+        )
+        if self.object_type == 'cylinder':
+            self._object_footprint = sg.Point(0, 0)
+        else:
+            parts = []
+            for geom in ElementTree.fromstring(f'<body>{self._object_geom_xml()}</body>'):
+                if geom.get('type') == 'mesh':
+                    parts.append(
+                        sg.Polygon(
+                            [
+                                (-self.object_width, -self.object_height),
+                                (self.object_width, -self.object_height),
+                                (0, self.object_height),
+                            ]
+                        )
+                    )
+                else:
+                    sx, sy = np.fromstring(geom.attrib['size'], sep=' ')[:2]
+                    x, y = np.fromstring(geom.get('pos', '0 0 0'), sep=' ')[:2]
+                    parts.append(sg.box(x - sx, y - sy, x + sx, y + sy))
+            self._object_footprint = shapely.union_all(parts)
+        self._object_footprint_vertices = shapely.get_coordinates(self._object_footprint)
+        self._cached_object_footprint_key = self._object_footprint_key()
+
+    def _cache_mover_footprints(self) -> None:
+        """Cache physical mover footprints and conservative passage radii independently of collision shapes."""
+        shapes = [self.mover_shape] * self.num_movers if isinstance(self.mover_shape, str) else self.mover_shape
+        self._mover_footprint_radii = np.array([self.mover_size[i, 0] if shape == 'cylinder' else 0.0 for i, shape in enumerate(shapes)])
+        self._circular_mover_indices = np.flatnonzero(self._mover_footprint_radii)
+        self._mover_local_vertices = self.mover_size[:, None, :2] * np.array([[-1, -1], [-1, 1], [1, 1], [1, -1]])
+        self._mover_mesh_footprints = {}
+        physical_radii = np.linalg.norm(self.mover_size[:, :2], axis=1)
+        for i, shape in enumerate(shapes):
+            if shape == 'cylinder':
+                physical_radii[i] = self.mover_size[i, 0]
+            elif shape == 'mesh':
+                parts = []
+                body_id = self.model.joint(self.mover_joint_names[i]).bodyid[0]
+                for geom_id in np.flatnonzero(self.model.geom_bodyid == body_id):
+                    mesh_id = self.model.geom_dataid[geom_id]
+                    start = self.model.mesh_vertadr[mesh_id]
+                    vertices = self.model.mesh_vert[start : start + self.model.mesh_vertnum[mesh_id]]
+                    rotation = np.empty(9)
+                    mujoco.mju_quat2Mat(rotation, self.model.geom_quat[geom_id])
+                    vertices = vertices @ rotation.reshape(3, 3).T + self.model.geom_pos[geom_id]
+                    parts.append(sg.MultiPoint(vertices[:, :2]).convex_hull)
+                footprint = shapely.union_all(parts)
+                self._mover_mesh_footprints[i] = footprint
+                physical_radii[i] = np.linalg.norm(shapely.get_coordinates(footprint), axis=1).max()
+        c_size = self.get_c_size_arr(self.c_size, self.num_movers)
+        object_radii = np.linalg.norm(c_size + self.c_size_offset, axis=1)
+        wall_radii = np.linalg.norm(c_size + self.c_size_offset + self.c_size_offset_wall, axis=1)
+        self._mover_passage_clearance = float(np.max(np.maximum(physical_radii, object_radii) + np.maximum(physical_radii, wall_radii)))
+
+    def _footprint_boundary_distances(self, footprints: sg.base.BaseGeometry | np.ndarray, radii: float | np.ndarray = 0.0) -> np.ndarray:
+        """Measure exact planar clearance; circles are represented by points plus analytic radii."""
+        distances = shapely.distance(footprints, self._system_boundary) - radii
+        return np.where(shapely.covers(self._system_surface, footprints), np.maximum(distances, 0.0), 0.0)
+
+    def _axis_aligned_boundary_distance(self, x: float, y: float, hx: float, hy: float, radius: float = 0.0) -> float:
+        """Measure an axis-aligned box or analytic circle against outer edges and rectangular missing regions."""
+        distance = (
+            min(
+                x - self._system_min_xy[0] - hx,
+                self._system_max_xy[0] - x - hx,
+                y - self._system_min_xy[1] - hy,
+                self._system_max_xy[1] - y - hy,
+            )
+            - radius
+        )
+        for xmin, ymin, xmax, ymax in self._missing_boundary_boxes:
+            dx = max(xmin - x - hx, x - hx - xmax, 0.0)
+            dy = max(ymin - y - hy, y - hy - ymax, 0.0)
+            distance = min(distance, np.hypot(dx, dy) - radius)
+        return float(max(0.0, distance))
+
+    def _object_boundary_distance(self, xy: np.ndarray, yaw: float) -> float:
+        """Return the minimum object-contour clearance, clamped to zero outside the system."""
+        if self.continuous_layout:
+            if self._object_footprint_radius or self._object_box_half_size is not None:
+                if self._object_footprint_radius:
+                    rx = ry = self._object_footprint_radius
+                else:
+                    c, s = abs(np.cos(yaw)), abs(np.sin(yaw))
+                    hx, hy = self._object_box_half_size
+                    rx, ry = c * hx + s * hy, s * hx + c * hy
+                distance = min(
+                    xy[0] - self._system_min_xy[0] - rx,
+                    self._system_max_xy[0] - xy[0] - rx,
+                    xy[1] - self._system_min_xy[1] - ry,
+                    self._system_max_xy[1] - xy[1] - ry,
+                )
+                return float(max(0.0, distance))
+            c, s = np.cos(yaw), np.sin(yaw)
+            vertices = self._object_footprint_vertices @ np.array([[c, s], [-s, c]]) + xy
+            distances = np.minimum(vertices.min(axis=0) - self._system_min_xy, self._system_max_xy - vertices.max(axis=0))
+            return float(max(0.0, distances.min() - self._object_footprint_radius))
+        if self._missing_boundary_boxes is not None:
+            if self._object_footprint_radius:
+                return self._axis_aligned_boundary_distance(*xy, 0.0, 0.0, self._object_footprint_radius)
+            if self._object_box_half_size is not None:
+                if yaw == 0.0:
+                    return self._axis_aligned_boundary_distance(*xy, *self._object_box_half_size)
+                if len(self._missing_boundary_boxes) == 1:
+                    c, s = abs(np.cos(yaw)), abs(np.sin(yaw))
+                    hx, hy = self._object_box_half_size
+                    rx, ry = c * hx + s * hy, s * hx + c * hy
+                    outer_distance = min(
+                        xy[0] - self._system_min_xy[0] - rx,
+                        self._system_max_xy[0] - xy[0] - rx,
+                        xy[1] - self._system_min_xy[1] - ry,
+                        self._system_max_xy[1] - xy[1] - ry,
+                    )
+                    # The enclosing box gives a lower bound on hole clearance. Only return the exact outer
+                    # distance when that bound proves the hole cannot be closer; otherwise keep full geometry.
+                    if outer_distance <= 0.0 or self._axis_aligned_boundary_distance(*xy, rx, ry) >= outer_distance:
+                        return float(max(0.0, outer_distance))
+        if self._object_footprint_radius:
+            footprint = shapely.points(xy)
+        else:
+            c, s = np.cos(yaw), np.sin(yaw)
+            x, y = self._object_footprint_vertices.T
+            vertices = np.empty_like(self._object_footprint_vertices)
+            vertices[:, 0] = c * x - s * y + xy[0]
+            vertices[:, 1] = s * x + c * y + xy[1]
+            # A scalar geometry produces a new geometry, preserving all rings and leaving the cached template intact.
+            footprint = shapely.set_coordinates(self._object_footprint, vertices)
+        if not shapely.covers(self._system_surface, footprint):
+            return 0.0
+        return float(max(0.0, shapely.distance(footprint, self._system_boundary) - self._object_footprint_radius))
+
+    def _mover_footprints(self, qpos: np.ndarray) -> np.ndarray:
+        """Return world-frame physical polygons, or centers for circular movers."""
+        w, x, y, z = qpos[:, 3:7].T
+        yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+        c, s = np.cos(yaw)[:, None], np.sin(yaw)[:, None]
+        lx, ly = self._mover_local_vertices[:, :, 0], self._mover_local_vertices[:, :, 1]
+        vertices = np.empty_like(self._mover_local_vertices)
+        vertices[:, :, 0] = c * lx - s * ly + qpos[:, 0, None]
+        vertices[:, :, 1] = s * lx + c * ly + qpos[:, 1, None]
+        footprints = shapely.polygons(vertices)
+        circles = self._circular_mover_indices
+        if circles.size:
+            footprints[circles] = shapely.points(qpos[circles, :2])
+        for i, footprint in self._mover_mesh_footprints.items():
+            footprints[i] = self._place_footprint(footprint, qpos[i, :2], self._yaw(qpos[i]))
+        return footprints
+
+    def _mover_boundary_distances(self, qpos: np.ndarray) -> np.ndarray:
+        """Measure physical mover outlines, using exact box/circle shortcuts where applicable."""
+        if not self.continuous_layout or self._mover_mesh_footprints:
+            if self._use_axis_aligned_mover_boundary and not self._mover_mesh_footprints:
+                # Require exact alignment; rotated boxes keep the full geometry path, without an angular tolerance.
+                if all(
+                    radius > 0.0 or q[3] * q[6] + q[4] * q[5] == 0.0 for q, radius in zip(qpos, self._mover_footprint_radii, strict=True)
+                ):
+                    return np.array(
+                        [
+                            self._axis_aligned_boundary_distance(
+                                *qpos[i, :2], *(self.mover_size[i, :2] if radius == 0.0 else (0.0, 0.0)), radius
+                            )
+                            for i, radius in enumerate(self._mover_footprint_radii)
+                        ]
+                    )
+            return self._footprint_boundary_distances(self._mover_footprints(qpos), self._mover_footprint_radii)
+        # A rotated rectangle's exact x/y extents avoid constructing and reducing four corners.
+        if self.num_movers == 1:
+            if self._mover_footprint_radii[0]:
+                rx = ry = self._mover_footprint_radii[0]
+            else:
+                yaw = self._yaw(qpos[0])
+                c, s = abs(np.cos(yaw)), abs(np.sin(yaw))
+                hx, hy = self.mover_size[0, :2]
+                rx, ry = c * hx + s * hy, s * hx + c * hy
+            x, y = qpos[0, :2]
+            distance = min(
+                x - self._system_min_xy[0] - rx,
+                self._system_max_xy[0] - x - rx,
+                y - self._system_min_xy[1] - ry,
+                self._system_max_xy[1] - y - ry,
+            )
+            return np.array([max(0.0, distance)])
+        w, qx, qy, qz = qpos[:, 3:7].T
+        yaw = np.arctan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))
+        c, s = np.abs(np.cos(yaw)), np.abs(np.sin(yaw))
+        hx, hy = self.mover_size[:, :2].T
+        rx, ry = c * hx + s * hy, s * hx + c * hy
+        circles = self._circular_mover_indices
+        rx[circles] = ry[circles] = self._mover_footprint_radii[circles]
+        x, y = qpos[:, :2].T
+        dx = np.minimum(x - self._system_min_xy[0], self._system_max_xy[0] - x) - rx
+        dy = np.minimum(y - self._system_min_xy[1], self._system_max_xy[1] - y) - ry
+        return np.maximum(0.0, np.minimum(dx, dy))
+
+    def _reset_movers_valid(self, qpos: np.ndarray) -> bool:
+        """Keep existing mover constraints and also exclude physical overlap with undersized collision shapes."""
+        if not self.qpos_is_valid(qpos, self.c_size, add_safety_offset=True).all():
+            return False
+        if self.check_mover_collision(self.mover_names, self.c_size, add_safety_offset=True, mover_qpos=qpos):
+            return False
+        if np.any(self._mover_boundary_distances(qpos) <= BOUNDARY_EPS):
+            return False
+        footprints = self._mover_footprints(qpos)
+        for i in range(self.num_movers):
+            gaps = shapely.distance(footprints[i], footprints[i + 1 :])
+            if np.any(gaps <= self._mover_footprint_radii[i] + self._mover_footprint_radii[i + 1 :] + BOUNDARY_EPS):
+                return False
+        return True
+
+    def _reset_object_movers_valid(self, xy: np.ndarray, qpos: np.ndarray) -> bool:
+        """Check physical mover-object separation and the configured mover collision envelopes."""
+        footprint = self._place_footprint(self._object_footprint, xy, self.object_start_yaw)
+        gaps = shapely.distance(footprint, self._mover_footprints(qpos))
+        if np.any(gaps <= self._object_footprint_radius + self._mover_footprint_radii + BOUNDARY_EPS):
+            return False
+        c_size = self.get_c_size_arr(self.c_size + self.c_size_offset, self.num_movers)
+        if self.c_shape == 'circle':
+            gaps = shapely.distance(footprint, shapely.points(qpos[:, :2])) - c_size[:, 0]
+        else:
+            vertices = geometry_2D_utils.get_2D_rect_vertices(qpos, c_size).transpose(0, 2, 1)
+            gaps = shapely.distance(footprint, shapely.polygons(vertices))
+        return bool(np.all(gaps > self._object_footprint_radius + BOUNDARY_EPS))
+
+    def _sample_object_position(self, yaw: float, clearance: float) -> np.ndarray:
+        """Sample center coordinates and reject footprints too close to outer edges or holes."""
+        c, s = np.cos(yaw), np.sin(yaw)
+        vertices = self._object_footprint_vertices @ np.array([[c, s], [-s, c]])
+        margin = self._object_footprint_radius + clearance + BOUNDARY_EPS
+        low = self._system_min_xy - vertices.min(axis=0) + margin
+        high = self._system_max_xy - vertices.max(axis=0) - margin
+        if np.all(low < high):
+            for _ in range(MAX_RESET_ATTEMPTS):
+                xy = self.np_random.uniform(low, high)
+                if self._object_boundary_distance(xy, yaw) > clearance + BOUNDARY_EPS:
+                    return xy
+        raise ValueError('No valid object pose found: increase the layout size, reduce the object, or disable require_mover_clearance.')
 
     def _compute_default_cam_config(
         self,
@@ -682,6 +955,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
     def reload_model(self, mover_start_xy_pos: np.ndarray | None = None) -> None:
         """Generate a new model XML string with new start positions for mover and object and a new object goal position and reload the
         model. In this environment, it is necessary to reload the model to ensure that the actuators work as expected.
+        Refresh geometry caches after direct parameter changes; reuse an up-to-date object footprint.
 
         :param mover_start_xy_pos: None or a numpy array of shape (num_movers,2) containing the (x,y) starting positions of each mover,
             defaults to None. If set to None, the movers will be placed in the center of the tiles that are added to the XML string first.
@@ -701,6 +975,29 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         # update cached mujoco data
         self.update_cached_mover_mujoco_data()
         self.update_cached_actuator_mujoco_data()
+
+        if self._object_footprint_key() != getattr(self, '_cached_object_footprint_key', None):
+            self._cache_object_footprint()
+        self._object_goal_boundary_distance = self._object_boundary_distance(self.object_xy_goal_pos, self.object_goal_yaw)
+
+        if self.learn_pose or self.object_centric_obs:
+            episode_geoms = self._geoms(name='object')
+            self._episode_object_geoms = episode_geoms.copy()
+            self._episode_base_poly = sg.MultiPolygon(
+                [self._geom_to_shapely(episode_geoms[i]) for i in range(episode_geoms.shape[0]) if episode_geoms[i].any()]
+            )
+            if self.object_type in {'h_shape', 'e_shape', 'o_shape'}:
+                self._episode_base_poly = shapely.union_all(self._episode_base_poly.geoms)
+            self._episode_desired_goal = np.array(
+                [
+                    self.object_xy_goal_pos[0],
+                    self.object_xy_goal_pos[1],
+                    np.sin(self.object_goal_yaw),
+                    np.cos(self.object_goal_yaw),
+                ]
+            )
+            self._episode_goal_poly = self._pose_poly(self._episode_base_poly, self._episode_desired_goal)
+            self._episode_outline = shapely.unary_union(self._episode_base_poly)  # one polygon: no inner edges
 
         if self.render_mode is not None:
             self.viewer_collection.reload_model(self.model, self.data)
@@ -751,118 +1048,72 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                 ):
                     raise ValueError(f'{self.object_type}: object_segment_width leaves no open gaps; increase width/height or reduce it.')
 
-    def _sample_position_on_tile(self) -> np.ndarray:
-        """Sample a random position within a random valid tile, constrained to not extend beyond tile edges.
-
-        :return: the random x-,y-position on a tile. Shape: (2,)
-        """
-        valid_tiles = np.argwhere(self.layout_tiles == 1)
-        tile = valid_tiles[self.np_random.choice(len(valid_tiles))]
-        tx, ty = tile[0], tile[1]
-
-        center_x = self.x_pos_tiles[tx, ty]
-        center_y = self.y_pos_tiles[tx, ty]
-
-        has_left = ty > 0 and self.layout_tiles[tx, ty - 1] == 1
-        has_right = ty < self.layout_tiles.shape[1] - 1 and self.layout_tiles[tx, ty + 1] == 1
-        has_up = tx > 0 and self.layout_tiles[tx - 1, ty] == 1
-        has_down = tx < self.layout_tiles.shape[0] - 1 and self.layout_tiles[tx + 1, ty] == 1
-
-        x_offset = self.np_random.uniform(-self.tile_size[0] if has_up else 0, self.tile_size[0] if has_down else 0)
-        y_offset = self.np_random.uniform(-self.tile_size[1] if has_left else 0, self.tile_size[1] if has_right else 0)
-
-        return np.array([center_x + x_offset, center_y + y_offset])
-
     def _reset_callback(self, options: dict[str, Any] | None = None) -> None:
-        """Reset the start positions of the movers and object and the object goal position and reload the model. It is ensured that the
-        new start positions of the movers are collision-free, i.e. no wall collision, no collision with other movers and no collision
-        with the object. In addition, the object's start position is chosen such that the mover fits between the wall and the object.
-        This is important to ensure that the object can be pushed in all directions.
-
-        :param options: can be used to override mover and object parameters
-        """
+        """Sample collision-free center positions; explicit poses override only optional passage clearance."""
         options = options or {}
+        self._sample_object_params(options)
+        self._cache_object_footprint()
+        if not np.isfinite([self.object_start_yaw, self.object_goal_yaw]).all():
+            raise ValueError('Object start and goal yaw must be finite.')
 
-        # sample new mover start positions
+        fixed = {}
+        for key, shape in (
+            ('mover_xy_start_pos', (self.num_movers, 2)),
+            ('object_xy_start_pos', (2,)),
+            ('object_xy_goal_pos', (2,)),
+        ):
+            if key in options:
+                value = np.asarray(options[key], dtype=np.float64)
+                if value.shape != shape or not np.isfinite(value).all():
+                    raise ValueError(f'{key} must contain finite center coordinates with shape {shape}.')
+                fixed[key] = value.copy()
+
         start_qpos = np.zeros((self.num_movers, 7))
         start_qpos[:, 2] = self.initial_mover_zpos
-        start_qpos[:, 3] = 1  # Quaternion (1,0,0,0)
+        start_qpos[:, 3] = 1
+        if 'mover_xy_start_pos' in fixed:
+            start_qpos[:, :2] = fixed['mover_xy_start_pos']
+            if not self._reset_movers_valid(start_qpos):
+                raise ValueError('mover_xy_start_pos causes a mover collision or violates the system boundary clearance.')
+        for key, yaw in (('object_xy_start_pos', self.object_start_yaw), ('object_xy_goal_pos', self.object_goal_yaw)):
+            if key in fixed and self._object_boundary_distance(fixed[key], yaw) <= BOUNDARY_EPS:
+                raise ValueError(f'{key} places the object footprint on or outside the system boundary, including missing tiles.')
+        if 'object_xy_start_pos' in fixed and 'object_xy_goal_pos' in fixed:
+            if np.linalg.norm(fixed['object_xy_start_pos'] - fixed['object_xy_goal_pos']) <= self.min_object_goal_dist:
+                raise ValueError(f'Object start and goal centers must be more than {self.min_object_goal_dist} m apart.')
+        if 'object_xy_start_pos' in fixed and 'mover_xy_start_pos' in fixed:
+            if not self._reset_object_movers_valid(fixed['object_xy_start_pos'], start_qpos):
+                raise ValueError('The fixed object and mover start poses collide.')
 
-        if self.continuous_layout:
-            self.object_xy_goal_pos = options.get(
-                'object_xy_goal_pos',
-                self.np_random.uniform(low=self.object_goal_min_xy_pos, high=self.object_goal_max_xy_pos, size=(2,)),
+        clearance = self._mover_passage_clearance if self.require_mover_clearance else 0.0
+        for _ in range(MAX_RESET_ATTEMPTS):
+            object_xy = (
+                fixed['object_xy_start_pos']
+                if 'object_xy_start_pos' in fixed
+                else self._sample_object_position(self.object_start_yaw, clearance)
             )
-
-        self._sample_object_params(options)
-        self._update_min_mover_object_dist()
-
-        if 'mover_xy_start_pos' in options.keys():
-            start_qpos[:, :2] = options['mover_xy_start_pos']
-
-        if 'object_xy_start_pos' in options.keys():
-            self.object_xy_start_pos = options['object_xy_start_pos']
-            if not self.continuous_layout:  # otherwise, the goal is set above
-                self.object_xy_goal_pos = options.get('object_xy_goal_pos', self._sample_position_on_tile())
+            goal_xy = (
+                fixed['object_xy_goal_pos']
+                if 'object_xy_goal_pos' in fixed
+                else self._sample_object_position(self.object_goal_yaw, clearance)
+            )
+            if np.linalg.norm(object_xy - goal_xy) <= self.min_object_goal_dist:
+                continue
+            if 'mover_xy_start_pos' not in fixed:
+                start_qpos[:, :2] = self.np_random.uniform(self.min_xy_pos, self.max_xy_pos, size=(self.num_movers, 2))
+                if not self._reset_movers_valid(start_qpos):
+                    continue
+            if self._reset_object_movers_valid(object_xy, start_qpos):
+                self.object_xy_start_pos = object_xy.copy()
+                self.object_xy_goal_pos = goal_xy.copy()
+                break
         else:
-            # sample a new start position for the object and ensure that it does not collide with the mover
-            cnt = 0
-            all_ok = False
-            while not all_ok:
-                cnt += 1
-                if cnt > 0 and cnt % 100 == 0:
-                    logger.warn(
-                        f'Trying to find a start position for the object. No valid configuration found within {cnt} trails. '
-                        'Consider choosing more tiles.'
-                    )
+            raise ValueError(f'No collision-free reset configuration found after {MAX_RESET_ATTEMPTS} attempts; check layout and options.')
 
-                # choose a new start position for the mover
-                if 'mover_xy_start_pos' in options.keys():
-                    start_qpos[:, :2] = options['mover_xy_start_pos']
-                else:
-                    start_qpos[:, :2] = self.np_random.uniform(low=self.min_xy_pos, high=self.max_xy_pos, size=(self.num_movers, 2))
-                pos_ok = self.qpos_is_valid(qpos=start_qpos, c_size=self.c_size, add_safety_offset=True)
-
-                mover_collision = self.check_mover_collision(
-                    mover_names=self.mover_names, c_size=self.c_size, add_safety_offset=True, mover_qpos=start_qpos
-                )
-
-                if not self.continuous_layout:
-                    self.object_xy_start_pos = self._sample_position_on_tile()
-                    self.object_xy_goal_pos = options.get('object_xy_goal_pos', self._sample_position_on_tile())
-                else:
-                    self.object_xy_start_pos = self.np_random.uniform(low=self.object_min_xy_pos, high=self.object_max_xy_pos, size=(2,))
-
-                mover_object_dist_ok = (
-                    np.linalg.norm(self.object_xy_start_pos - start_qpos[:, :2], ord=2, axis=1) > self.min_mover_object_dist
-                )
-                object_goal_dist_ok = np.linalg.norm(self.object_xy_start_pos - self.object_xy_goal_pos, ord=2) > self.min_object_goal_dist
-                all_ok = not mover_collision and pos_ok.all() and mover_object_dist_ok.all() and object_goal_dist_ok
-
-        self.object_xy_start_pos = self.object_xy_start_pos.flatten()
         self.steps_at_goal = 0
 
         # reload model with new start pos and goal pos
         self.reload_model(mover_start_xy_pos=start_qpos[:, :2])
-
-        if self.learn_pose or self.object_centric_obs:
-            episode_geoms = self._geoms(name='object')
-            self._episode_object_geoms = episode_geoms.copy()
-            self._episode_base_poly = sg.MultiPolygon(
-                [self._geom_to_shapely(episode_geoms[i]) for i in range(episode_geoms.shape[0]) if episode_geoms[i].any()]
-            )
-            if self.object_type in {'h_shape', 'e_shape', 'o_shape'}:
-                self._episode_base_poly = shapely.union_all(self._episode_base_poly.geoms)
-            self._episode_desired_goal = np.array(
-                [
-                    self.object_xy_goal_pos[0],
-                    self.object_xy_goal_pos[1],
-                    np.sin(self.object_goal_yaw),
-                    np.cos(self.object_goal_yaw),
-                ]
-            )
-            self._episode_goal_poly = self._pose_poly(self._episode_base_poly, self._episode_desired_goal)
-            self._episode_outline = shapely.unary_union(self._episode_base_poly)  # one polygon: no inner edges
 
         # reset mover control vars
         self._last_raw_yaw = None
@@ -1550,13 +1801,17 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             the desired c-orientation, if ``learn_pose=True``) of the object
         :param collision_info: a dictionary that is intended to contain additional information about collisions, e.g.
             collisions with obstacles. Defaults to None (not used in this environment)
-        :return: the info dictionary with keys 'is_success', 'mover_collision' and 'wall_collision'
+        :return: episode metrics and physical footprint-to-boundary distances in meters (zero at contact or crossing)
         """
         assert achieved_goal is not None and desired_goal is not None
 
-        info_dict: dict[str, bool | np.ndarray | int] = {
+        object_qpos = self.data.qpos[self.object_joint_qpos_adr : self.object_joint_qpos_adr + 7]
+        info_dict: dict[str, bool | np.ndarray | int | float] = {
             'mover_collision': mover_collision,
             'wall_collision': wall_collision,
+            'mover_boundary_distances': self._mover_boundary_distances(self.get_mover_qpos(self.mover_names)),
+            'object_boundary_distance': self._object_boundary_distance(object_qpos[:2], self._yaw(object_qpos)),
+            'object_goal_boundary_distance': self._object_goal_boundary_distance,
         }
 
         object_geoms = None

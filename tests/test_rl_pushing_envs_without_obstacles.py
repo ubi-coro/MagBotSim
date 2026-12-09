@@ -2,10 +2,303 @@
 # Copyright (c) 2025 Lara Bergmann, Bielefeld University #
 ##########################################################
 
+import mujoco
 import numpy as np
 import pytest
 
 from magbotsim.rl_envs.object_manipulation.pushing.state_based_global_pushing_env import StateBasedGlobalPushingEnv
+
+
+@pytest.mark.parametrize('hole', [False, True])
+@pytest.mark.parametrize('object_type', ['box', 'cylinder'])
+def test_boundary_info_uses_physical_footprints(hole, object_type):
+    """Check analytic reset/step distances, yaw, mover ordering, holes and zero clearance after crossings."""
+    layout = np.ones((5, 5))
+    if hole:
+        layout[2, 2] = 0
+    env = StateBasedGlobalPushingEnv(
+        num_movers=2,
+        layout_tiles=layout,
+        object_type=object_type,
+        render_mode=None,
+        num_cycles=1,
+        std_noise=0.0,
+        learn_mover_c_rotation=True,
+        mover_params={'size': np.array([[0.04, 0.05, 0.006], [0.07, 0.03, 0.006]])},
+        collision_params={'size': np.array([0.07, 0.08])},
+    )
+    try:
+        _, info = env.reset(
+            seed=7,
+            options={
+                'object_width': 0.08,
+                'object_height': 0.04,
+                'object_radius': 0.05,
+                'object_start_yaw': np.pi / 4,
+                'object_goal_yaw': np.pi / 2,
+                'object_xy_start_pos': np.array([0.35, 0.6]),
+                'object_xy_goal_pos': np.array([0.9, 0.6]),
+                'mover_xy_start_pos': np.array([[0.2, 0.2], [1.0, 1.0]]),
+            },
+        )
+        start_extent = 0.12 / np.sqrt(2) if object_type == 'box' else 0.05
+        goal_extent = 0.04 if object_type == 'box' else 0.05
+        expected_start = (0.48 - 0.35 if hole else 0.35) - start_extent
+        expected_goal = (0.9 - 0.72 if hole else 1.2 - 0.9) - goal_extent
+        assert info['object_boundary_distance'] == pytest.approx(expected_start)
+        assert info['object_goal_boundary_distance'] == pytest.approx(expected_goal)
+        np.testing.assert_allclose(info['mover_boundary_distances'], [0.15, 0.13], atol=1e-12)
+        assert env._object_boundary_distance(np.array([start_extent, 0.6]), np.pi / 4) == pytest.approx(0, abs=1e-12)
+        if hole:
+            corner_gap = np.hypot(0.05, 0.09) if object_type == 'box' else np.sqrt(2) * 0.13 - 0.05
+            assert env._object_boundary_distance(np.array([0.35, 0.35]), 0.0) == pytest.approx(corner_gap)
+            if object_type == 'box':
+                # The enclosing box overlaps the hole even when the rotated footprint has positive clearance.
+                for gap in (1e-6, 0.0, -1e-6):
+                    xy = np.full(2, 0.48 - (0.04 + gap) / np.sqrt(2))
+                    assert env._object_boundary_distance(xy, -np.pi / 4) == pytest.approx(max(0.0, gap), abs=1e-12)
+
+        # A step must use the current simulation poses, not reset values or noisy observations.
+        env.data.qpos[env.object_joint_qpos_adr : env.object_joint_qpos_adr + 2] = [1.4, 0.6]
+        env.data.qpos[env.mover_qpos_indices[0, 0]] = 0.02
+        env.data.qpos[env.mover_qpos_indices[1, 3:]] = [np.cos(np.pi / 8), 0, 0, np.sin(np.pi / 8)]
+        mujoco.mj_forward(env.model, env.data)
+        _, _, _, _, info = env.step(np.zeros(6))
+        assert info['object_boundary_distance'] == 0
+        assert info['mover_boundary_distances'][0] == 0
+        assert info['mover_boundary_distances'][1] == pytest.approx(0.2 - 0.1 / np.sqrt(2), abs=1e-6)
+        assert info['object_goal_boundary_distance'] == pytest.approx(expected_goal)
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('hole', [False, True])
+@pytest.mark.parametrize('require_mover_clearance', [False, True])
+def test_reset_boundary_sampling_modes(hole, require_mover_clearance):
+    """Check both sampling regions, collision-free resets, minimum goal distance, seeds and bounded failure."""
+    layout = np.ones((7, 7))
+    if hole:
+        layout[3, 3] = 0
+    env = StateBasedGlobalPushingEnv(
+        layout_tiles=layout,
+        render_mode=None,
+        std_noise=0.0,
+        require_mover_clearance=require_mover_clearance,
+        object_type=['box', 'cylinder', 'triangle', 'o_shape'],
+    )
+    try:
+        distances = []
+        for seed in range(12):
+            observation, info = env.reset(seed=seed)
+            assert env.observation_space.contains(observation)
+            assert not info['mover_collision'] and not info['wall_collision']
+            assert np.linalg.norm(env.object_xy_start_pos - env.object_xy_goal_pos) > 0.15
+            assert info['mover_boundary_distances'].min() > 0
+            current = [info['object_boundary_distance'], info['object_goal_boundary_distance']]
+            assert min(current) > (0.22 if require_mover_clearance else 0)
+            distances.append(current)
+            object_qpos = env.data.qpos[env.object_joint_qpos_adr : env.object_joint_qpos_adr + 7]
+            assert np.linalg.norm(object_qpos[:2] - env.get_mover_qpos(env.mover_names)[0, :2]) > 0.11
+            # MuJoCo must not find any physical mover-object contact at the sampled start.
+            object_body = env.model.body('object').id
+            mover_bodies = {env.model.joint(name).bodyid[0] for name in env.mover_joint_names}
+            for contact in env.data.contact:
+                bodies = {env.model.geom_bodyid[contact.geom1], env.model.geom_bodyid[contact.geom2]}
+                assert not (object_body in bodies and bodies & mover_bodies)
+        if not require_mover_clearance:
+            # Both start and goal can be near edges or well inside the system.
+            assert np.all(np.min(distances, axis=0) < 0.22)
+            assert np.all(np.max(distances, axis=0) > 0.22)
+        repeated_observation, repeated_info = env.reset(seed=11)
+        for key in observation:
+            np.testing.assert_array_equal(observation[key], repeated_observation[key])
+        np.testing.assert_array_equal(info['mover_boundary_distances'], repeated_info['mover_boundary_distances'])
+        with pytest.raises(ValueError, match='No valid object pose'):
+            env.reset(options={'object_type': 'square_box', 'object_width': 2.0})
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize(
+    'fixed_keys',
+    [
+        ('object_xy_start_pos',),
+        ('object_xy_goal_pos',),
+        ('mover_xy_start_pos',),
+        ('object_xy_start_pos', 'object_xy_goal_pos', 'mover_xy_start_pos'),
+    ],
+)
+def test_reset_boundary_options_preserve_centers(fixed_keys):
+    """Check partial overrides, near-edge fixed poses, sampling of missing poses and mover-goal overlap."""
+    env = StateBasedGlobalPushingEnv(layout_tiles=np.ones((5, 5)), render_mode=None, std_noise=0.0)
+    centers = {
+        'object_xy_start_pos': np.array([0.07, 0.6]),
+        'object_xy_goal_pos': np.array([1.13, 0.9]),
+        'mover_xy_start_pos': np.array([[1.03, 0.9]]),
+    }
+    try:
+        assert env.require_mover_clearance is True
+        observation, info = env.reset(
+            seed=8,
+            options={
+                **{key: centers[key] for key in fixed_keys},
+                'object_start_yaw': 0.0,
+                'object_goal_yaw': 0.0,
+            },
+        )
+        assert env.observation_space.contains(observation)
+        actual = {
+            'object_xy_start_pos': env.object_xy_start_pos,
+            'object_xy_goal_pos': env.object_xy_goal_pos,
+            'mover_xy_start_pos': env.get_mover_qpos(env.mover_names)[:, :2],
+        }
+        for key in fixed_keys:
+            np.testing.assert_array_equal(actual[key], centers[key])
+        for key, info_key in (
+            ('object_xy_start_pos', 'object_boundary_distance'),
+            ('object_xy_goal_pos', 'object_goal_boundary_distance'),
+        ):
+            if key in fixed_keys:
+                assert info[info_key] == pytest.approx(0.01)
+            else:
+                assert info[info_key] > 0.22
+        assert info['mover_boundary_distances'].min() > 0
+        assert np.linalg.norm(actual['object_xy_start_pos'] - actual['object_xy_goal_pos']) > 0.15
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize(
+    'override, message',
+    [
+        ({'object_xy_start_pos': [0.03, 0.6]}, 'object_xy_start_pos'),
+        ({'object_xy_goal_pos': [1.18, 0.6]}, 'object_xy_goal_pos'),
+        ({'object_xy_start_pos': [0.45, 0.6]}, 'object_xy_start_pos'),
+        ({'object_xy_goal_pos': [0.4, 0.6]}, 'more than'),
+        ({'mover_xy_start_pos': [[0.35, 0.6], [1.0, 1.0]]}, 'fixed object and mover'),
+        ({'mover_xy_start_pos': [[0.2, 0.2], [0.2, 0.2]]}, 'mover_xy_start_pos'),
+        ({'mover_xy_start_pos': [[0.03, 0.2], [1.0, 1.0]]}, 'mover_xy_start_pos'),
+        ({'object_xy_goal_pos': [np.nan, 0.6]}, 'finite center'),
+    ],
+)
+def test_reset_boundary_options_reject_invalid_poses(override, message):
+    """Reject fixed boundary overlaps, holes, body collisions, insufficient goal distance and nonfinite positions."""
+    layout = np.ones((5, 5))
+    layout[2, 2] = 0
+    env = StateBasedGlobalPushingEnv(num_movers=2, layout_tiles=layout, render_mode=None)
+    try:
+        options = {
+            'object_start_yaw': 0.0,
+            'object_goal_yaw': 0.0,
+            'object_xy_start_pos': [0.35, 0.6],
+            'object_xy_goal_pos': [0.9, 0.6],
+            'mover_xy_start_pos': [[0.2, 0.2], [1.0, 1.0]],
+        }
+        with pytest.raises(ValueError, match=message):
+            env.reset(seed=0, options={**options, **override})
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('yaw', [0.0, 0.2])
+def test_boundary_clearance_distinguishes_hollow_and_solid_objects(yaw):
+    """Preserve a rotated frame's interior ring, but reject a solid footprint covering the system hole."""
+    layout = np.ones((7, 7))
+    layout[2, 2] = 0
+    env = StateBasedGlobalPushingEnv(layout_tiles=layout, render_mode=None)
+    options = {
+        'object_type': 'o_shape',
+        'object_width': 0.2,
+        'object_height': 0.2,
+        'object_segment_width': 0.02,
+        'object_start_yaw': yaw,
+        'object_goal_yaw': 0.0,
+        'object_xy_start_pos': [0.6, 0.6],
+        'object_xy_goal_pos': [1.2, 1.2],
+        'mover_xy_start_pos': [[0.2, 0.2]],
+    }
+    try:
+        _, info = env.reset(seed=0, options=options)
+        assert info['object_boundary_distance'] == pytest.approx(0.16 - 0.12 * (np.cos(yaw) + np.sin(yaw)))
+        with pytest.raises(ValueError, match='object_xy_start_pos'):
+            env.reset(seed=0, options={**options, 'object_type': 'square_box'})
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('learn_pose, object_centric_obs', [(False, False), (True, False), (True, True)])
+def test_reload_updates_boundary_geometry_without_duplicate_reset_builds(monkeypatch, learn_pose, object_centric_obs):
+    """Refresh geometry after direct edits, reuse it for pose-only reloads, and build once per initialization/reset."""
+    builds = 0
+    original = StateBasedGlobalPushingEnv._cache_object_footprint
+
+    def counted_build(env):
+        nonlocal builds
+        builds += 1
+        original(env)
+
+    monkeypatch.setattr(StateBasedGlobalPushingEnv, '_cache_object_footprint', counted_build)
+    env = StateBasedGlobalPushingEnv(
+        layout_tiles=np.ones((5, 5)),
+        render_mode=None,
+        num_cycles=1,
+        std_noise=0.0,
+        learn_pose=learn_pose,
+        object_centric_obs=object_centric_obs,
+    )
+    options = {
+        'object_type': 'box',
+        'object_width': 0.06,
+        'object_height': 0.04,
+        'object_start_yaw': 0.0,
+        'object_goal_yaw': 0.0,
+        'object_xy_start_pos': [0.35, 0.35],
+        'object_xy_goal_pos': [0.9, 0.9],
+        'mover_xy_start_pos': [[0.15, 0.85]],
+    }
+    try:
+        assert builds == 1
+        _, info = env.reset(seed=7, options=options)
+        assert builds == 2
+        assert info['object_goal_boundary_distance'] == pytest.approx(0.24)
+        changes = [
+            ({'object_width': 0.1}, 0.2),
+            ({'object_height': 0.12}, 0.18),
+            ({'object_type': 'cylinder', 'object_radius': 0.07}, 0.23),
+            ({'object_radius': 0.09}, 0.21),
+            ({'object_type': 'o_shape', 'object_segment_width': 0.01}, 0.18),
+            ({'object_segment_width': 0.02}, 0.18),
+        ]
+        for expected_builds, (parameters, expected_distance) in enumerate(changes, start=3):
+            for name, value in parameters.items():
+                setattr(env, name, value)
+            env.reload_model(mover_start_xy_pos=np.asarray(options['mover_xy_start_pos']))
+            assert builds == expected_builds
+            _, _, _, _, info = env.step(np.zeros(env.action_space.shape))
+            assert info['object_goal_boundary_distance'] == pytest.approx(expected_distance)
+            if learn_pose:
+                np.testing.assert_array_equal(env._episode_object_geoms, env._geoms('object'))
+        assert env._object_footprint.area == pytest.approx(0.0288)
+
+        # Pose, mass and depth updates affect the model/goal but not the local planar footprint.
+        env.object_xy_goal_pos = np.array([1.05, 0.8])
+        env.object_goal_yaw = np.pi / 2
+        env.object_mass = 1.2
+        env.object_depth = 0.008
+        env.reload_model(mover_start_xy_pos=np.asarray(options['mover_xy_start_pos']))
+        assert builds == 8
+        assert env._object_goal_boundary_distance == pytest.approx(0.03)
+        assert env.model.body('object').mass[0] == pytest.approx(1.2)
+        if learn_pose:
+            np.testing.assert_allclose(env._episode_goal_poly.centroid.coords[0], env.object_xy_goal_pos, atol=1e-12)
+            np.testing.assert_array_equal(env._episode_object_geoms, env._geoms('object'))
+            assert env._episode_outline.area == pytest.approx(0.0288)
+
+        _, info = env.reset(seed=7, options=options)
+        assert builds == 9
+        assert info['object_goal_boundary_distance'] == pytest.approx(0.24)
+    finally:
+        env.close()
 
 
 @pytest.mark.parametrize(

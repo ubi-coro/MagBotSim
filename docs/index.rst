@@ -147,6 +147,7 @@ The following example shows how to use a trained policy with an example environm
       'initial_mover_zpos': 0.002,
       'render_mode': 'human',
       'render_every_cycle': True,
+      'use_profile_frame': True,
    }
 
    env = gym.make("StateBasedPushTEnv-v0", **env_kwargs)
