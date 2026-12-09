@@ -712,7 +712,7 @@ class SixDPlatformMagBotsAPM4330:
         The platform pose is determined by the x,y-positions and the c-rotations (rotation around the z-axis) of the two movers.
         The mean z-position of the two movers is used as the mover flight altitude. The mover distance is clipped to the minimum and
         maximum possible mover distances, and the platform's a- and b-rotations are clipped to the maximum platform rotation
-        (``max_platform_rot_ab``). The calculated platform c-rotation is in (-pi, pi].
+        (``max_platform_rot_ab``). The calculated platform c-rotation is in [-pi, pi].
 
         :param mover_poses: the mover poses (rotation specified as Euler angles (xyz) in rad). Shape: (num_samples,2,6)
             [:,0,:]: poses for the mover that controls the platform's alpha-rotation; [:,1,:]: poses for the mover that controls the
