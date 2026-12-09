@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a10 (2026-12-09)
+Pre-Release v1.4.0a11 (2026-12-09)
 ----------------------------------
 
 General
@@ -36,6 +36,13 @@ General
       Values measure the minimum footprint-to-boundary distance, including holes, and return zero at contact or beyond the boundary.
     - Add ``precision_ramp_start`` (default: 0.8) and ``max_reset_attempts`` (default: 1000) as constructor arguments across pushing
       environments and their benchmark variants.
+8. Added forward kinematics (purely geometric, assuming an ideal, rigid mechanism) for the Gripper and 6D-Platform MagBots:
+    - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose, including finger distance, from mover poses
+      with continuous (unwrapped) mover c-rotations. ``c_turns`` specifies full turns relative to the raw angle from the mover positions.
+      ``finger_angle_to_distance()`` provides an approximate inverse of ``finger_distance_to_angle()`` using the finger calibration.
+    - ``SixDPlatformMagBotsAPM4330.moverSetPose2PlatformSetPose()`` calculates the platform pose from the mover poses.
+      ``moverDist2PlatformZPos()`` calculates platform heights from mover distances and heights. It clips distances to the allowed
+      range and requires both input arrays to have the same shape.
 
 Bug Fixes
 ^^^^^^^^^
