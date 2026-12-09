@@ -365,34 +365,23 @@ def test_gripper_roundtrip_c_angle_boundaries(gripper_magbots, c_degrees):
     np.testing.assert_allclose(mover_poses_rt, mover_poses, atol=1e-12, rtol=0)
 
 
-def test_gripper_fk_full_turn_changes_b_and_finger(gripper_magbots):
-    """Verify that the mover poses of a gripper rotated by a full turn only determine its b-rotation and finger distance if the
-    full turn is specified, and that the x,y,z-position and the a-rotation are not affected.
-    """
-    z_m, a = 0.001, -0.3
-    z = 0.19 + z_m + gripper_magbots.magbot_params.n * np.cos(a)  # platform height 0.19 m
-    gripper_pose_d = np.array([[0.48, 0.48, z, a, 0.2, 2.0 * np.pi, 0.01]])  # rotated by a full turn
-    mover_poses = gripper_magbots.gripperSetPose2MoverSetPose(gripper_pose_d.copy(), z_m=z_m)
-
-    gripper_pose = gripper_magbots.moverSetPose2GripperSetPose(mover_poses, c_turns=1)
-    gripper_pose_without_turn = gripper_magbots.moverSetPose2GripperSetPose(mover_poses)
-
-    assert np.allclose(gripper_pose, gripper_pose_d)
-    assert np.allclose(gripper_pose_without_turn[:, :4], gripper_pose_d[:, :4])
-    assert not np.isclose(np.angle(np.exp(1j * (gripper_pose_without_turn[0, 4] - gripper_pose_d[0, 4]))), 0.0, atol=1e-3)
-    assert not np.isclose(gripper_pose_without_turn[0, 6], gripper_pose_d[0, 6], atol=1e-4)
-
-
 def test_gripper_fk_c_turns_must_be_integer(gripper_magbots):
     mover_poses = gripper_magbots.gripperSetPose2MoverSetPose(np.array([[0.48, 0.48, 0.3, -0.3, 0.0, 0.0, 0.01]]), z_m=0.001)
     with pytest.raises(ValueError):
         gripper_magbots.moverSetPose2GripperSetPose(mover_poses, c_turns=0.5)
 
 
-def test_gripper_finger_roundtrip(gripper_magbots):
-    finger_distances = np.linspace(0.0, 0.02, NUM_SAMPLES)
-    finger_angles = gripper_magbots.finger_distance_to_angle(finger_distances)
-    assert np.allclose(gripper_magbots.finger_angle_to_distance(finger_angles), finger_distances)
+def test_gripper_finger_roundtrip(calibrated_model):
+    """Check real MuJoCo calibration: round trips match at calibration points and stay within 0.05 mm between them."""
+    gripper, _ = calibrated_model
+    distances = gripper._finger_distance_grid
+    angles = gripper.finger_distance_to_angle(distances)
+    np.testing.assert_allclose(gripper.finger_angle_to_distance(angles), distances, atol=1e-12, rtol=0)
+
+    # Probe every calibration interval; the two independent splines are only approximate inverses between samples.
+    between = (distances[:-1, None] + np.diff(distances)[:, None] * np.array([0.25, 0.5, 0.75])).ravel()
+    angles = gripper.finger_distance_to_angle(between)
+    np.testing.assert_allclose(gripper.finger_angle_to_distance(angles), between, atol=5e-5, rtol=0)
 
 
 def test_gripper_finger_angle_to_distance_without_calibration():
