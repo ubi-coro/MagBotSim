@@ -320,6 +320,14 @@ def test_gripper_fk_single_sample(gripper_magbots):
     assert np.allclose(gripper_pose, gripper_pose_d)
 
 
+def _gripper_c_turns(mover_poses: np.ndarray, c_reference: np.ndarray) -> np.ndarray:
+    """Apply the documented turn-count formula relative to the actual mover-derived raw angle."""
+    xy_p = 0.5 * (mover_poses[:, 0, :2] + mover_poses[:, 1, :2])
+    offset = mover_poses[:, 1, :2] - xy_p
+    c_raw = np.arctan2(offset[:, 1], offset[:, 0])
+    return np.rint((c_reference - c_raw) / (2 * np.pi)).astype(int)
+
+
 def test_gripper_roundtrip_full_turns(gripper_magbots):
     """Verify the round trips IK -> FK and FK -> IK for gripper c-rotations beyond +/-pi, i.e. for a gripper rotated by several full
     turns, if the full turns of the gripper c-rotation are specified (``c_turns``).
@@ -328,15 +336,33 @@ def test_gripper_roundtrip_full_turns(gripper_magbots):
     z_m = 0.001
     gripper_poses_d = _sample_gripper_poses(gripper_magbots.magbot_params, np.asarray(z_m), rng)
     gripper_poses_d[:, 5] = rng.uniform(-3.0 * np.pi, 3.0 * np.pi, NUM_SAMPLES)  # c, incl. negative turns
-    c_turns = np.round(gripper_poses_d[:, 5] / (2.0 * np.pi)).astype(int)
-    assert np.any(c_turns != 0)
-
     mover_poses = gripper_magbots.gripperSetPose2MoverSetPose(gripper_poses_d.copy(), z_m=z_m)
+    c_turns = _gripper_c_turns(mover_poses, gripper_poses_d[:, 5])
+    assert np.any(c_turns != 0)
     gripper_poses = gripper_magbots.moverSetPose2GripperSetPose(mover_poses, c_turns=c_turns)
     mover_poses_rt = gripper_magbots.gripperSetPose2MoverSetPose(gripper_poses, z_m=z_m)
 
     assert np.allclose(gripper_poses, gripper_poses_d, atol=1e-9)
     assert np.allclose(mover_poses_rt, mover_poses, atol=1e-9)
+
+
+@pytest.mark.parametrize('c_degrees', [-900, -540, -180, 180, 540, 900])
+def test_gripper_roundtrip_c_angle_boundaries(gripper_magbots, c_degrees):
+    """Recover all pose components at odd multiples of pi and on both sides, including adjacent floating-point values."""
+    c = np.deg2rad(c_degrees)
+    angles = np.array([c - 1e-8, np.nextafter(c, -np.inf), c, np.nextafter(c, np.inf), c + 1e-8])
+    z_m, a = 0.001, -0.3
+    z = 0.19 + z_m + gripper_magbots.magbot_params.n * np.cos(a)
+    desired = np.tile([0.48, 0.48, z, a, 0.2, 0.0, 0.01], (angles.size, 1))
+    desired[:, 5] = angles
+
+    mover_poses = gripper_magbots.gripperSetPose2MoverSetPose(desired.copy(), z_m=z_m)
+    c_turns = _gripper_c_turns(mover_poses, angles)
+    actual = gripper_magbots.moverSetPose2GripperSetPose(mover_poses, c_turns=c_turns)
+    mover_poses_rt = gripper_magbots.gripperSetPose2MoverSetPose(actual, z_m=z_m)
+
+    np.testing.assert_allclose(actual, desired, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(mover_poses_rt, mover_poses, atol=1e-12, rtol=0)
 
 
 def test_gripper_fk_full_turn_changes_b_and_finger(gripper_magbots):
