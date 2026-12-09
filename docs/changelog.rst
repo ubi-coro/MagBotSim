@@ -37,13 +37,12 @@ General
     - Add ``precision_ramp_start`` (default: 0.8) and ``max_reset_attempts`` (default: 1000) as constructor arguments across pushing
       environments and their benchmark variants.
 8. Added forward kinematics (purely geometric, assuming an ideal, rigid mechanism) for the Gripper and 6D-Platform MagBots:
-    - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose (including the distance between the finger
-      pads) from the mover poses. ``finger_angle_to_distance()`` converts a finger (jaw) angle to the distance between the finger pads,
-      i.e. the inverse of ``finger_distance_to_angle()``. Since the mover poses determine the gripper c-rotation only up to full
-      turns, these must be specified (``c_turns``) for gripper c-rotations beyond +/-pi.
+    - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose, including finger distance, from mover poses
+      with continuous (unwrapped) mover c-rotations. ``c_turns`` specifies full turns relative to the raw angle from the mover positions.
+      ``finger_angle_to_distance()`` provides an approximate inverse of ``finger_distance_to_angle()`` using the finger calibration.
     - ``SixDPlatformMagBotsAPM4330.moverSetPose2PlatformSetPose()`` calculates the platform pose from the mover poses.
-      ``moverDist2PlatformZPos()`` calculates the platform z-position from the mover distance, i.e. the inverse of
-      ``platformZPos2MoverDist()``.
+      ``moverDist2PlatformZPos()`` calculates platform heights from mover distances and heights. It clips distances to the allowed
+      range and requires both input arrays to have the same shape.
 
 Bug Fixes
 ^^^^^^^^^
