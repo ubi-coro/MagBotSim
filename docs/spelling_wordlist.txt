@@ -18,6 +18,7 @@ gainprm
 geomgroup
 geoms
 Halbach
+idx
 initialise
 lh
 macOS
