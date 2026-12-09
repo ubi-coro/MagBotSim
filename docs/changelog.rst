@@ -1,8 +1,8 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a9 (2026-12-09)
----------------------------------
+Pre-Release v1.4.0a11 (2026-12-09)
+----------------------------------
 
 General
 ^^^^^^^
@@ -28,6 +28,14 @@ General
     - Optimize mover control, collision checks, rectangle vertex calculations, and dynamics limiting.
     - Prevent unintended changes to MuJoCo body positions.
     - Fix object coverage calculations and reset goal initialization.
+    - Added ``require_mover_clearance`` to pushing environments. By default, sampled object start and goal poses leave conservative room for movers to pass. 
+      Disabling it allows poses closer to outer boundaries and holes while keeping the full object footprint inside the system.
+    - Explicit reset poses supplied through ``options`` override the additional clearance requirement while preserving collision checks, boundary containment, 
+      and the minimum object–goal distance.
+    - Added `mover_boundary_distances`, `object_boundary_distance`, and `object_goal_boundary_distance` to the info dictionary. 
+      Values measure the minimum footprint-to-boundary distance, including holes, and return zero at contact or beyond the boundary.
+    - Add ``precision_ramp_start`` (default: 0.8) and ``max_reset_attempts`` (default: 1000) as constructor arguments across pushing
+      environments and their benchmark variants.
 8. Added forward kinematics (purely geometric, assuming an ideal, rigid mechanism) for the Gripper and 6D-Platform MagBots:
     - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose (including the distance between the finger
       pads) from the mover poses. ``finger_angle_to_distance()`` converts a finger (jaw) angle to the distance between the finger pads,
