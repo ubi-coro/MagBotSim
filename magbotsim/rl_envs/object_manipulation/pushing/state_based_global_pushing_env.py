@@ -37,13 +37,6 @@ DEFAULT_OBJECT_RANGES = {
     'radius': (0.05, 0.05),  # [m]
     'mass': (0.3, 0.3),  # [kg]
 }
-PRECISION_RAMP_START = 0.8  # coverage at which the precision bonus starts
-RAY_DIRECTIONS = np.round(np.stack([np.cos(np.arange(8) * np.pi / 4), np.sin(np.arange(8) * np.pi / 4)], -1), 12)
-RAY_MAX = 1.0  # [m]
-RAY_SCALE = 0.2  # [m] observed: tanh(free distance / RAY_SCALE)
-GAP_SCALE = 0.02  # [m] observed: tanh(gap / GAP_SCALE)
-BOUNDARY_EPS = 1e-10  # [m] reject touching reset footprints despite floating-point roundoff
-MAX_RESET_ATTEMPTS = 1000
 
 
 class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
@@ -127,8 +120,8 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         MuJoCo WindowViewer with custom overlays is used.
     :param use_profile_frame: whether to add the collision-enabled profile frame, defaults to False
     :param precision_bonus: an extra reward for precise poses (only if ``learn_pose=True`` and ``use_sparse_pose_reward=False``),
-        defaults to 0.0 (off). Without a collision, the reward increases linearly from 0 at coverage 0.8 to ``precision_bonus`` at
-        ``min_coverage``, plus another ``precision_bonus`` at coverage >= ``min_coverage``.
+        defaults to 0.0 (off). Without a collision, the reward increases linearly from 0 at ``precision_ramp_start`` to
+        ``precision_bonus`` at ``min_coverage``, plus another ``precision_bonus`` at coverage >= ``min_coverage``.
     :param object_centric_obs: whether the observation describes the object, its goal and each mover in the object's frame instead of
         the movers' positions and velocities, defaults to False. The observation then contains, scaled to about [-1, 1], the object's
         (sin(yaw), cos(yaw)), yaw rate and velocity (object frame); the goal position (object frame), (sin, cos) of the yaw error,
@@ -141,7 +134,17 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
     :param require_mover_clearance: reserve room for every mover around sampled object start and goal footprints, defaults to True.
         False also allows near-edge poses. Outer edges and missing tiles count as boundaries. Explicit center positions in reset
         options override this extra clearance, but must still satisfy collision, containment and object-to-goal distance checks.
+    :param precision_ramp_start: coverage at which the precision bonus starts, defaults to 0.8. Must be in [0, 1) and below
+        ``min_coverage`` when the bonus is enabled.
+    :param max_reset_attempts: positive maximum number of attempts per reset sampling loop, defaults to 1000. Applies separately
+        to individual object-pose sampling and the search for a complete collision-free reset configuration.
     """
+
+    _RAY_DIRECTIONS = np.round(np.stack([np.cos(np.arange(8) * np.pi / 4), np.sin(np.arange(8) * np.pi / 4)], -1), 12)
+    _RAY_MAX = 1.0  # [m]
+    _RAY_SCALE = 0.2  # [m] observed: tanh(free distance / _RAY_SCALE)
+    _GAP_SCALE = 0.02  # [m] observed: tanh(gap / _GAP_SCALE)
+    _BOUNDARY_EPS = 1e-10  # [m] reject touching reset footprints despite floating-point roundoff
 
     def __init__(
         self,
@@ -180,6 +183,8 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         self.num_movers = num_movers
         self.learn_jerk = learn_jerk
@@ -187,10 +192,22 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.learn_mover_c_rotation = learn_mover_c_rotation
         self.early_termination_steps = early_termination_steps
         self.precision_bonus = precision_bonus
+        self.precision_ramp_start = precision_ramp_start
+        self.max_reset_attempts = max_reset_attempts
         self.object_centric_obs = object_centric_obs
         self.require_mover_clearance = require_mover_clearance
         assert precision_bonus >= 0
-        assert not precision_bonus or (learn_pose and not use_sparse_pose_reward and min_coverage > PRECISION_RAMP_START)
+        if not 0 <= precision_ramp_start < 1:
+            raise ValueError('precision_ramp_start must be in [0, 1).')
+        if precision_bonus and not precision_ramp_start < min_coverage:
+            raise ValueError('precision_ramp_start must be below min_coverage when precision_bonus is enabled.')
+        if (
+            isinstance(max_reset_attempts, (bool, np.bool_))
+            or not isinstance(max_reset_attempts, (int, np.integer))
+            or max_reset_attempts <= 0
+        ):
+            raise ValueError('max_reset_attempts must be a positive integer.')
+        assert not precision_bonus or (learn_pose and not use_sparse_pose_reward)
         assert not object_centric_obs or (learn_pose and not (learn_jerk or learn_mover_c_rotation))
 
         # tile configuration
@@ -609,12 +626,12 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             return False
         if self.check_mover_collision(self.mover_names, self.c_size, add_safety_offset=True, mover_qpos=qpos):
             return False
-        if np.any(self._mover_boundary_distances(qpos) <= BOUNDARY_EPS):
+        if np.any(self._mover_boundary_distances(qpos) <= self._BOUNDARY_EPS):
             return False
         footprints = self._mover_footprints(qpos)
         for i in range(self.num_movers):
             gaps = shapely.distance(footprints[i], footprints[i + 1 :])
-            if np.any(gaps <= self._mover_footprint_radii[i] + self._mover_footprint_radii[i + 1 :] + BOUNDARY_EPS):
+            if np.any(gaps <= self._mover_footprint_radii[i] + self._mover_footprint_radii[i + 1 :] + self._BOUNDARY_EPS):
                 return False
         return True
 
@@ -622,7 +639,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         """Check physical mover-object separation and the configured mover collision envelopes."""
         footprint = self._place_footprint(self._object_footprint, xy, self.object_start_yaw)
         gaps = shapely.distance(footprint, self._mover_footprints(qpos))
-        if np.any(gaps <= self._object_footprint_radius + self._mover_footprint_radii + BOUNDARY_EPS):
+        if np.any(gaps <= self._object_footprint_radius + self._mover_footprint_radii + self._BOUNDARY_EPS):
             return False
         c_size = self.get_c_size_arr(self.c_size + self.c_size_offset, self.num_movers)
         if self.c_shape == 'circle':
@@ -630,19 +647,19 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         else:
             vertices = geometry_2D_utils.get_2D_rect_vertices(qpos, c_size).transpose(0, 2, 1)
             gaps = shapely.distance(footprint, shapely.polygons(vertices))
-        return bool(np.all(gaps > self._object_footprint_radius + BOUNDARY_EPS))
+        return bool(np.all(gaps > self._object_footprint_radius + self._BOUNDARY_EPS))
 
     def _sample_object_position(self, yaw: float, clearance: float) -> np.ndarray:
         """Sample center coordinates and reject footprints too close to outer edges or holes."""
         c, s = np.cos(yaw), np.sin(yaw)
         vertices = self._object_footprint_vertices @ np.array([[c, s], [-s, c]])
-        margin = self._object_footprint_radius + clearance + BOUNDARY_EPS
+        margin = self._object_footprint_radius + clearance + self._BOUNDARY_EPS
         low = self._system_min_xy - vertices.min(axis=0) + margin
         high = self._system_max_xy - vertices.max(axis=0) - margin
         if np.all(low < high):
-            for _ in range(MAX_RESET_ATTEMPTS):
+            for _ in range(self.max_reset_attempts):
                 xy = self.np_random.uniform(low, high)
-                if self._object_boundary_distance(xy, yaw) > clearance + BOUNDARY_EPS:
+                if self._object_boundary_distance(xy, yaw) > clearance + self._BOUNDARY_EPS:
                     return xy
         raise ValueError('No valid object pose found: increase the layout size, reduce the object, or disable require_mover_clearance.')
 
@@ -1076,7 +1093,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             if not self._reset_movers_valid(start_qpos):
                 raise ValueError('mover_xy_start_pos causes a mover collision or violates the system boundary clearance.')
         for key, yaw in (('object_xy_start_pos', self.object_start_yaw), ('object_xy_goal_pos', self.object_goal_yaw)):
-            if key in fixed and self._object_boundary_distance(fixed[key], yaw) <= BOUNDARY_EPS:
+            if key in fixed and self._object_boundary_distance(fixed[key], yaw) <= self._BOUNDARY_EPS:
                 raise ValueError(f'{key} places the object footprint on or outside the system boundary, including missing tiles.')
         if 'object_xy_start_pos' in fixed and 'object_xy_goal_pos' in fixed:
             if np.linalg.norm(fixed['object_xy_start_pos'] - fixed['object_xy_goal_pos']) <= self.min_object_goal_dist:
@@ -1086,7 +1103,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                 raise ValueError('The fixed object and mover start poses collide.')
 
         clearance = self._mover_passage_clearance if self.require_mover_clearance else 0.0
-        for _ in range(MAX_RESET_ATTEMPTS):
+        for _ in range(self.max_reset_attempts):
             object_xy = (
                 fixed['object_xy_start_pos']
                 if 'object_xy_start_pos' in fixed
@@ -1108,7 +1125,9 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                 self.object_xy_goal_pos = goal_xy.copy()
                 break
         else:
-            raise ValueError(f'No collision-free reset configuration found after {MAX_RESET_ATTEMPTS} attempts; check layout and options.')
+            raise ValueError(
+                f'No collision-free reset configuration found after {self.max_reset_attempts} attempts; check layout and options.'
+            )
 
         self.steps_at_goal = 0
 
@@ -1506,7 +1525,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             coverage_largerzero = np.logical_and(dist_or_coverage > 0, np.logical_not(has_collision))
             reward[coverage_largerzero] = dist_or_coverage[coverage_largerzero]
             if self.precision_bonus:
-                ramp = np.clip((dist_or_coverage - PRECISION_RAMP_START) / (self.min_coverage - PRECISION_RAMP_START), 0, 1)
+                ramp = np.clip((dist_or_coverage - self.precision_ramp_start) / (self.min_coverage - self.precision_ramp_start), 0, 1)
                 reward += self.precision_bonus * (ramp + goal_reached) * np.logical_not(has_collision)
 
         return reward
@@ -1645,7 +1664,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                 vel / 0.5,
                 in_object / 0.15,
                 [np.linalg.norm(in_object) / 0.15 - 1],
-                [np.tanh(outline.distance(shape) / GAP_SCALE)],  # 0 while they overlap
+                [np.tanh(outline.distance(shape) / self._GAP_SCALE)],  # 0 while they overlap
                 to_object(np.array([nearest.x, nearest.y]) - object_xy) / 0.05,
                 self._rays(xy, half_size),
             ]
@@ -1697,8 +1716,8 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         return batch.reshape(observation.shape)
 
     def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
-        """How far an axis-aligned box (a point if ``half_size=0``) at ``xy`` can move in each of the ``RAY_DIRECTIONS`` and stay on
-        the tiles, as (tanh(distance / RAY_SCALE) - 0.5) / 0.5. Exact: the box leaves the tiles where its center enters a missing
+        """How far an axis-aligned box (a point if ``half_size=0``) at ``xy`` can move in each of the ``self._RAY_DIRECTIONS`` and stay on
+        the tiles, as (tanh(distance / self._RAY_SCALE) - 0.5) / 0.5. Exact: the box leaves the tiles where its center enters a missing
         tile, grown by ``half_size``.
 
         :param xy: the box's center. Shape: (2,)
@@ -1709,11 +1728,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
         missing = np.argwhere(np.pad(self.layout_tiles, 1) == 0) - 1  # including a ring around the layout
         lo, hi = origin + missing * pitch - half_size, origin + (missing + 1) * pitch + half_size
-        u = np.where(np.abs(RAY_DIRECTIONS) < 1e-12, 1e-12, RAY_DIRECTIONS)[:, None, :]
+        u = np.where(np.abs(self._RAY_DIRECTIONS) < 1e-12, 1e-12, self._RAY_DIRECTIONS)[:, None, :]
         t1, t2 = (lo - xy) / u, (hi - xy) / u  # (8, num missing, 2)
         enter, leave = np.minimum(t1, t2).max(-1), np.maximum(t1, t2).min(-1)
-        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), RAY_MAX).min(-1).clip(max=RAY_MAX)
-        return (np.tanh(dist / RAY_SCALE) - 0.5) / 0.5
+        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), self._RAY_MAX).min(-1).clip(max=self._RAY_MAX)
+        return (np.tanh(dist / self._RAY_SCALE) - 0.5) / 0.5
 
     def _get_yaw_from_qpos(self, qpos: np.ndarray) -> np.ndarray:
         """Caluclate the yaw from a given qpos.

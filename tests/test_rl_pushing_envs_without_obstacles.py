@@ -9,6 +9,67 @@ import pytest
 from magbotsim.rl_envs.object_manipulation.pushing.state_based_global_pushing_env import StateBasedGlobalPushingEnv
 
 
+def test_configurable_precision_ramp():
+    """Check a custom bonus onset, linear ramp and success bonus using actual square overlap."""
+    env = StateBasedGlobalPushingEnv(render_mode=None, learn_pose=True, precision_bonus=0.4, precision_ramp_start=0.5)
+    try:
+        obs, info = env.reset(seed=42, options={'object_goal_yaw': 0.0, 'object_width': 0.06})
+        goal = obs['desired_goal']
+        for coverage, expected_reward in ((0.4, 0.4), (0.5, 0.5), (0.7, 0.9), (0.95, 1.75), (1.0, 1.8)):
+            achieved = goal.copy()
+            achieved[0] += 0.12 * (1 - coverage)
+            assert env.compute_reward(achieved, goal, info).item() == pytest.approx(expected_reward)
+    finally:
+        env.close()
+
+
+def test_configurable_reset_attempt_limit(monkeypatch):
+    """Check that both pose sampling and complete reset sampling stop at the configured attempt limit."""
+    env = StateBasedGlobalPushingEnv(render_mode=None, max_reset_attempts=3)
+    try:
+        attempts = 0
+
+        def reject_pose(*args):
+            nonlocal attempts
+            attempts += 1
+            return 0.0
+
+        with monkeypatch.context() as patch:
+            patch.setattr(env, '_object_boundary_distance', reject_pose)
+            with pytest.raises(ValueError, match='No valid object pose'):
+                env._sample_object_position(0.0, 0.0)
+        assert attempts == 3
+
+        attempts = 0
+        monkeypatch.setattr(env, '_reset_movers_valid', lambda qpos: True)
+        monkeypatch.setattr(env, '_reset_object_movers_valid', reject_pose)
+        with pytest.raises(ValueError, match='after 3 attempts'):
+            env.reset(seed=42, options={'object_xy_start_pos': [0.3, 0.3], 'object_xy_goal_pos': [0.65, 0.45]})
+        assert attempts == 3
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize(
+    'kwargs, message',
+    [
+        ({'precision_ramp_start': -0.1}, 'precision_ramp_start'),
+        ({'precision_ramp_start': 1.0}, 'precision_ramp_start'),
+        ({'precision_ramp_start': np.nan}, 'precision_ramp_start'),
+        ({'precision_ramp_start': 0.9, 'precision_bonus': 0.4, 'learn_pose': True}, 'below min_coverage'),
+        ({'max_reset_attempts': 0}, 'max_reset_attempts'),
+        ({'max_reset_attempts': -1}, 'max_reset_attempts'),
+        ({'max_reset_attempts': 1.5}, 'max_reset_attempts'),
+        ({'max_reset_attempts': True}, 'max_reset_attempts'),
+    ],
+)
+def test_invalid_precision_ramp_and_reset_attempt_limit(kwargs, message):
+    """Reject invalid coverage thresholds and nonpositive, fractional or boolean sampling limits."""
+    with pytest.raises(ValueError, match=message):
+        env = StateBasedGlobalPushingEnv(render_mode=None, **kwargs)
+        env.close()
+
+
 @pytest.mark.parametrize('hole', [False, True])
 @pytest.mark.parametrize('object_type', ['box', 'cylinder'])
 def test_boundary_info_uses_physical_footprints(hole, object_type):

@@ -152,13 +152,13 @@ subtracted from every reward.
 
 An optional ``precision_bonus`` adds an extra reward in dense pose learning:
 
-- No bonus is added at coverage <= 0.8.
-- Between coverage 0.8 and ``min_coverage``, the bonus increases linearly from
+- No bonus is added at coverage <= ``precision_ramp_start`` (default: 0.8).
+- Between ``precision_ramp_start`` and ``min_coverage``, the bonus increases linearly from
   zero to ``precision_bonus``.
 - At coverage >= ``min_coverage``, the total additional bonus is
   ``2 * precision_bonus``.
 
-The precision bonus defaults to 0.0, requires ``min_coverage > 0.8``, and is
+The precision bonus defaults to 0.0, requires ``0 <= precision_ramp_start < min_coverage``, and is
 never added when a collision occurs.
 
 Goal achievement criteria:

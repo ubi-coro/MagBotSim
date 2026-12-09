@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a9 (2026-12-09)
+Pre-Release v1.4.0a10 (2026-12-09)
 ---------------------------------
 
 General
@@ -34,6 +34,8 @@ General
       and the minimum object–goal distance.
     - Added `mover_boundary_distances`, `object_boundary_distance`, and `object_goal_boundary_distance` to the info dictionary. 
       Values measure the minimum footprint-to-boundary distance, including holes, and return zero at contact or beyond the boundary.
+    - Add ``precision_ramp_start`` (default: 0.8) and ``max_reset_attempts`` (default: 1000) as constructor arguments across pushing
+      environments and their benchmark variants.
 
 Bug Fixes
 ^^^^^^^^^

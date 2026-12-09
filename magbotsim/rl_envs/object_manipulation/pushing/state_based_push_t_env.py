@@ -87,6 +87,8 @@ class StateBasedPushTEnv(StateBasedGlobalPushingEnv):
     :param precision_bonus: see :class:`StateBasedGlobalPushingEnv`, defaults to 0.0 (off)
     :param object_centric_obs: see :class:`StateBasedGlobalPushingEnv`, defaults to False
     :param require_mover_clearance: see :class:`StateBasedGlobalPushingEnv`, defaults to True
+    :param precision_ramp_start: see :class:`StateBasedGlobalPushingEnv`, defaults to 0.8
+    :param max_reset_attempts: see :class:`StateBasedGlobalPushingEnv`, defaults to 1000
     """
 
     def __init__(
@@ -124,6 +126,8 @@ class StateBasedPushTEnv(StateBasedGlobalPushingEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=num_movers,
@@ -161,6 +165,8 @@ class StateBasedPushTEnv(StateBasedGlobalPushingEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -200,6 +206,8 @@ class StateBasedPushTEnvB0(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[0],
@@ -235,6 +243,8 @@ class StateBasedPushTEnvB0(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -274,6 +284,8 @@ class StateBasedPushTEnvB1(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[1],
@@ -309,6 +321,8 @@ class StateBasedPushTEnvB1(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -348,6 +362,8 @@ class StateBasedPushTEnvB2(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[2],
@@ -383,6 +399,8 @@ class StateBasedPushTEnvB2(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -422,6 +440,8 @@ class StateBasedPushTEnvB3(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[3],
@@ -457,6 +477,8 @@ class StateBasedPushTEnvB3(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -496,6 +518,8 @@ class StateBasedPushTEnvB4(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[4],
@@ -531,6 +555,8 @@ class StateBasedPushTEnvB4(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -570,6 +596,8 @@ class StateBasedPushTEnvB5(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[5],
@@ -605,6 +633,8 @@ class StateBasedPushTEnvB5(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -644,6 +674,8 @@ class StateBasedPushTEnvB6(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[6],
@@ -679,6 +711,8 @@ class StateBasedPushTEnvB6(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -718,6 +752,8 @@ class StateBasedPushTEnvB7(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[7],
@@ -753,6 +789,8 @@ class StateBasedPushTEnvB7(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -792,6 +830,8 @@ class StateBasedPushTEnvB8(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[8],
@@ -827,6 +867,8 @@ class StateBasedPushTEnvB8(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
 
 
@@ -866,6 +908,8 @@ class StateBasedPushTEnvB9(StateBasedPushTEnv):
         precision_bonus: float = 0.0,
         object_centric_obs: bool = False,
         require_mover_clearance: bool = True,
+        precision_ramp_start: float = 0.8,
+        max_reset_attempts: int = 1000,
     ) -> None:
         super().__init__(
             num_movers=BENCHMARK_PUSHING_NUM_MOVERS[9],
@@ -901,4 +945,6 @@ class StateBasedPushTEnvB9(StateBasedPushTEnv):
             precision_bonus=precision_bonus,
             object_centric_obs=object_centric_obs,
             require_mover_clearance=require_mover_clearance,
+            precision_ramp_start=precision_ramp_start,
+            max_reset_attempts=max_reset_attempts,
         )
