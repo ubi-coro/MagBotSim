@@ -30,10 +30,10 @@ General
     - Fix object coverage calculations and reset goal initialization.
 8. Added forward kinematics for the Gripper and 6D-Platform MagBots, i.e. the inverse of the existing inverse kinematics
    (purely geometric, assuming an ideal, rigid mechanism):
-    - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose (incl. the distance between the finger pads)
-      from the mover poses. ``finger_angle_to_distance()`` converts a finger (jaw) angle to the distance between the finger pads, i.e. the
-      inverse of ``finger_distance_to_angle()``. Since the mover poses determine the gripper c-rotation only up to full turns, these
-      must be specified (``c_turns``) for gripper c-rotations beyond +/-pi.
+    - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose (including the distance between the finger
+      pads) from the mover poses. ``finger_angle_to_distance()`` converts a finger (jaw) angle to the distance between the finger pads,
+      i.e. the inverse of ``finger_distance_to_angle()``. Since the mover poses determine the gripper c-rotation only up to full
+      turns, these must be specified (``c_turns``) for gripper c-rotations beyond +/-pi.
     - ``SixDPlatformMagBotsAPM4330.moverSetPose2PlatformSetPose()`` calculates the platform pose from the mover poses.
       ``moverDist2PlatformZPos()`` calculates the platform z-position from the mover distance, i.e. the inverse of
       ``platformZPos2MoverDist()``.
