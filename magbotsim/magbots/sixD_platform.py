@@ -648,14 +648,17 @@ class SixDPlatformMagBotsAPM4330:
     def moverDist2PlatformZPos(self, mover_dist: np.ndarray, mover_z: np.ndarray) -> np.ndarray:
         """Calculate the platform z-position from the distance between the two movers, i.e. the inverse of ``platformZPos2MoverDist``.
         This method is vectorized and can therefore calculate platform z-positions for multiple MagBots. The mover distances are
-        clipped to the minimum and maximum possible mover distances.
+        clipped to the minimum and maximum possible mover distances. Both inputs must have the same shape.
 
         :param mover_dist: the distances between the two movers of each MagBot (projection to the x,y-plane).
             Shape: (num_samples,) or (num_samples,1)
         :param mover_z: the mover z-pos (corresponds to the distance between the tile surface and the bottom of a mover).
             Shape: (num_samples,) or (num_samples,1)
         :return: the platform z-positions. Shape: (num_samples,) or (num_samples,1) depending on the input shapes
+        :raises ValueError: if the input shapes differ
         """
+        if mover_dist.shape != mover_z.shape:
+            raise ValueError('[6D Platform MagBot]: Mover distances and mover heights must have the same shape.')
         mover_dist = np.clip(mover_dist, self.min_dist_movers_m, self.max_dist_movers_m)
         return mover_z + self.platform_z_offset_m + np.sqrt(self.link_length_m**2 - np.power(mover_dist / 2 - self.mover_dist_offset_m, 2))
 

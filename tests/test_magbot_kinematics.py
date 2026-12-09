@@ -214,8 +214,20 @@ def test_platform_fk_clips_ab_rotation(platform_magbots):
     assert np.isclose(platform_pose[0, 4], -platform_magbots.max_platform_rot_ab)
 
 
-def test_platform_z_mover_dist_roundtrip(platform_magbots):
-    mover_z = np.full((NUM_SAMPLES,), 0.001)
+@pytest.mark.parametrize('column', [False, True])
+def test_platform_z_mover_dist_roundtrip(platform_magbots, column):
+    """Preserve vector/column shapes and per-sample heights through the distance-height round trip."""
+    mover_z = np.linspace(0.001, 0.003, NUM_SAMPLES)
     mover_dist = np.linspace(platform_magbots.min_dist_movers_m, platform_magbots.max_dist_movers_m, NUM_SAMPLES)
+    if column:
+        mover_z, mover_dist = mover_z[:, None], mover_dist[:, None]
     platform_z = platform_magbots.moverDist2PlatformZPos(mover_dist=mover_dist, mover_z=mover_z)
+    assert platform_z.shape == mover_dist.shape
     assert np.allclose(platform_magbots.platformZPos2MoverDist(platform_z_d=platform_z, mover_z_d=mover_z), mover_dist)
+
+
+@pytest.mark.parametrize('distance_shape, height_shape', [((2,), (2, 1)), ((2, 1), (2,)), ((2,), (1,))])
+def test_platform_height_rejects_mismatched_shapes(platform_magbots, distance_shape, height_shape):
+    """Reject mixed vector/column shapes and unequal sample counts instead of broadcasting across samples."""
+    with pytest.raises(ValueError, match='same shape'):
+        platform_magbots.moverDist2PlatformZPos(np.full(distance_shape, 0.3), np.full(height_shape, 0.001))
