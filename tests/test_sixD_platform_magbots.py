@@ -348,6 +348,23 @@ def test_platform_roundtrip_ik_fk(platform_magbots):
     assert np.allclose(platform_poses, platform_poses_d, atol=1e-9)
 
 
+def test_platform_roundtrip_multiple_c_turns_with_tilt(platform_magbots):
+    """Preserve position and varying nonzero A/B tilts across three positive/negative C turns; compare C modulo full turns."""
+    c = np.linspace(-6 * np.pi, 6 * np.pi, 73)
+    desired = np.tile([0.5, 0.5, 0.25, 0.0, 0.0, 0.0], (c.size, 1))
+    desired[:, 3] = np.deg2rad(10 + 4 * np.sin(c / 3))
+    desired[:, 4] = np.deg2rad(-10 + 4 * np.cos(c / 2))
+    desired[:, 5] = c
+
+    movers = platform_magbots.platformSetPose2MoverSetPose(desired.copy(), mover_z_d=0.001)
+    actual = platform_magbots.moverSetPose2PlatformSetPose(movers)
+
+    np.testing.assert_allclose(actual[:, :5], desired[:, :5], atol=1e-12, rtol=0)
+    # FK returns the principal C angle, while the IK inputs retain all full turns.
+    c_error = np.angle(np.exp(1j * (actual[:, 5] - desired[:, 5])))
+    np.testing.assert_allclose(c_error, 0.0, atol=1e-12, rtol=0)
+
+
 def test_platform_roundtrip_fk_ik(platform_magbots):
     """Verify that mover poses -> platform pose (FK) -> mover poses (IK) returns the original mover poses."""
     rng = np.random.default_rng(3)
@@ -359,6 +376,30 @@ def test_platform_roundtrip_fk_ik(platform_magbots):
     mover_poses = platform_magbots.platformSetPose2MoverSetPose(platform_poses, mover_z_d=z_m)
 
     assert np.allclose(mover_poses, mover_poses_d, atol=1e-9)
+
+
+@pytest.mark.parametrize('height_delta', [0.0, -5e-10, 5e-10])
+def test_platform_fk_uses_first_mover_height(platform_magbots, height_delta):
+    """Use each pair's first mover height, allowing roundoff and different shared heights between independent samples."""
+    desired = np.array([[0.5, 0.5, 0.25, 0.1, -0.1, 0.2], [1.5, 0.7, 0.26, -0.1, 0.1, -0.3]])
+    movers = platform_magbots.platformSetPose2MoverSetPose(desired.copy(), mover_z_d=np.array([0.001, 0.003]))
+    movers[:, 1, 2] += height_delta
+
+    actual = platform_magbots.moverSetPose2PlatformSetPose(movers)
+
+    # Tight tolerance distinguishes the first mover's height from averaging the perturbed heights.
+    np.testing.assert_allclose(actual, desired, atol=1e-14, rtol=0)
+
+
+@pytest.mark.parametrize('height_delta', [-2e-9, 2e-9, np.nan, np.inf])
+def test_platform_fk_rejects_different_mover_heights(platform_magbots, height_delta):
+    """Reject height mismatches beyond the absolute tolerance and nonfinite heights, including in later samples."""
+    desired = np.array([[0.5, 0.5, 0.25, 0.0, 0.0, 0.0], [1.5, 0.5, 0.25, 0.0, 0.0, 0.0]])
+    movers = platform_magbots.platformSetPose2MoverSetPose(desired, mover_z_d=np.array([0.001, 0.003]))
+    movers[1, 1, 2] += height_delta
+
+    with pytest.raises(ValueError, match='flight altitudes'):
+        platform_magbots.moverSetPose2PlatformSetPose(movers)
 
 
 def test_platform_fk_clips_ab_rotation(platform_magbots):
