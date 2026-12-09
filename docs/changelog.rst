@@ -28,8 +28,7 @@ General
     - Optimize mover control, collision checks, rectangle vertex calculations, and dynamics limiting.
     - Prevent unintended changes to MuJoCo body positions.
     - Fix object coverage calculations and reset goal initialization.
-8. Added forward kinematics for the Gripper and 6D-Platform MagBots, i.e. the inverse of the existing inverse kinematics
-   (purely geometric, assuming an ideal, rigid mechanism):
+8. Added forward kinematics (purely geometric, assuming an ideal, rigid mechanism) for the Gripper and 6D-Platform MagBots:
     - ``GripperMagBotsAPM4330.moverSetPose2GripperSetPose()`` calculates the gripper pose (including the distance between the finger
       pads) from the mover poses. ``finger_angle_to_distance()`` converts a finger (jaw) angle to the distance between the finger pads,
       i.e. the inverse of ``finger_distance_to_angle()``. Since the mover poses determine the gripper c-rotation only up to full
