@@ -17,7 +17,9 @@ def _make_model(indices_a=(0,), indices_b=(1,)):
     indices_a = np.asarray(indices_a)
     indices_b = np.asarray(indices_b)
     count = len(indices_a)
-    platform = SixDPlatformMagBotsAPM4330(count, indices_a, indices_b, CYCLE_TIME)
+    platform = SixDPlatformMagBotsAPM4330(
+        num_magbots=count, num_movers=2 * count, indices_mover_a=indices_a, indices_mover_b=indices_b, cycle_time=CYCLE_TIME
+    )
     positions = np.zeros((2 * count, 3))
     positions[:, 2] = MOVER_Z
     for pair, (a, b) in enumerate(zip(indices_a, indices_b, strict=True)):
@@ -62,7 +64,9 @@ def _observations(platform, heading, mover_yaw):
     qpos[:, 2] = MOVER_Z
     qpos[:, 3] = np.cos(mover_yaw / 2)
     qpos[:, 6] = np.sin(mover_yaw / 2)
-    for i, (a, b) in enumerate(zip(platform.indices_mover_a, platform.indices_mover_b, strict=True)):
+    # connection order [b, a]
+    indices_b, indices_a = platform.connection_mover_indices.T
+    for i, (a, b) in enumerate(zip(indices_a, indices_b, strict=True)):
         offset = 0.2 * np.array([np.cos(heading[i]), np.sin(heading[i])])
         qpos[a, :2] = np.array([i, 0]) - offset
         qpos[b, :2] = np.array([i, 0]) + offset
@@ -76,7 +80,7 @@ def _targets(mover_yaw):
 
 
 def _yaw_controls(model, data, count):
-    return np.array([data.ctrl[model.actuator(f'mover_actuator_c_{i}').id] for i in range(count)])
+    return np.array([data.ctrl[model.actuator(f'magbot_mover_actuator_c_{i}').id] for i in range(count)])
 
 
 def test_inverse_kinematics_retains_full_turns(platform_model):
@@ -167,8 +171,8 @@ def test_two_platforms_keep_independent_turn_counts_through_reversal():
     for angle in route:
         heading = np.array([angle, -2 * angle / 3])
         mover_yaw = np.empty(4)
-        mover_yaw[platform.indices_mover_a] = heading - a / 0.119
-        mover_yaw[platform.indices_mover_b] = heading - b / 0.131
+        mover_yaw[platform.connection_mover_indices[:, 1]] = heading - a / 0.119
+        mover_yaw[platform.connection_mover_indices[:, 0]] = heading - b / 0.131
         observed = _observations(platform, heading, mover_yaw)
         platform.control_platform(model, data, _targets(mover_yaw), observed, np.zeros((4, 6)))
         np.testing.assert_allclose(data.ctrl[platform.platform_ab_actuator_ids], -np.column_stack((a, b)), atol=1e-11)

@@ -1,8 +1,8 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a9 (2026-12-09)
----------------------------------
+Pre-Release v1.4.0a10 (2026-12-09)
+----------------------------------
 
 General
 ^^^^^^^
@@ -36,6 +36,23 @@ General
     - ``SixDPlatformMagBotsAPM4330.moverSetPose2PlatformSetPose()`` calculates the platform pose from the mover poses.
       ``moverDist2PlatformZPos()`` calculates the platform z-position from the mover distance, i.e. the inverse of
       ``platformZPos2MoverDist()``.
+9. Added a flexible coupling between movers and MagBots (``MagBotMoverCoupling``), used by both MagBot classes:
+    - ``GripperMagBotsAPM4330`` and ``SixDPlatformMagBotsAPM4330`` require the number of movers in the environment (``num_movers``,
+      second argument).
+    - Dynamic mode (no mover indices): all movers carry the same mover adapter, and any mover can be attached to and detached from any
+      connection (rail mount) at runtime (``attach_mover()``, ``detach_mover()``). A mover docked at a connection that is entered from
+      the other side is rotated by pi (``MOVER_YAW_OFFSETS``).
+    - Static mode (``indices_mover_c0..c2`` / ``indices_mover_a/b``): the given movers are attached at initialization using the same
+      mechanism; the behavior is unchanged.
+    - ``GripperMagBotsAPM4330.control_gripper()`` and ``SixDPlatformMagBotsAPM4330.control_platform()`` couple only the attached movers
+      (shared implementation in ``MagBotMoverCoupling``). The kinematic yaw of a connection without a mover is held, i.e. a parked
+      MagBot no longer moves when free movers rotate. The c-rotations of the free movers can be controlled by their impedance
+      controllers, e.g. by switching the joint mask of the controller when a mover is attached or detached (see item 10).
+    - The mover c-rotation actuators of both MagBots are named ``magbot_mover_actuator_c_{idx_mover}``, and the mover welds
+      ``mover_weld_m{idx_mover}_c{idx_c}_{idx_magbot}``. The integral terms of the mover c-rotation controllers (``integral_term``) are
+      stored per mover.
+10. ``MoverImpedanceController.set_joint_mask()`` optionally sets the controls of disabled DoFs to zero (``data``) and no longer
+    validates the joint mask.
 
 Bug Fixes
 ^^^^^^^^^
