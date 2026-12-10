@@ -253,6 +253,7 @@ def gripper_magbots():
     magbot_params = GripperMagBotsAPM4330Params()
     magbots = GripperMagBotsAPM4330(
         num_magbots=1,
+        num_movers=3,
         indices_mover_c0=np.array([0]),
         indices_mover_c1=np.array([1]),
         indices_mover_c2=np.array([2]),
@@ -419,6 +420,7 @@ def test_gripper_finger_roundtrip(calibrated_model):
 def test_gripper_finger_angle_to_distance_without_calibration():
     magbots = GripperMagBotsAPM4330(
         num_magbots=1,
+        num_movers=3,
         indices_mover_c0=np.array([0]),
         indices_mover_c1=np.array([1]),
         indices_mover_c2=np.array([2]),

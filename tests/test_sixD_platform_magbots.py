@@ -322,7 +322,9 @@ def test_platform_height_rejects_mismatched_shapes(platform_magbots, distance_sh
 
 @pytest.fixture
 def platform_magbots():
-    return SixDPlatformMagBotsAPM4330(num_magbots=1, indices_mover_a=np.array([0]), indices_mover_b=np.array([1]), cycle_time=0.001)
+    return SixDPlatformMagBotsAPM4330(
+        num_magbots=1, num_movers=2, indices_mover_a=np.array([0]), indices_mover_b=np.array([1]), cycle_time=0.001
+    )
 
 
 def _sample_platform_poses(magbots: SixDPlatformMagBotsAPM4330, z_m: float, rng: np.random.Generator) -> np.ndarray:
