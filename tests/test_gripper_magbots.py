@@ -18,7 +18,15 @@ NUM_SAMPLES = 50
 
 def _new_gripper(indices=((0,), (1,), (2,)), params=None):
     arrays = [np.asarray(index, dtype=int) for index in indices]
-    return GripperMagBotsAPM4330(len(arrays[0]), *arrays, params if params is not None else GripperMagBotsAPM4330Params(), CYCLE_TIME)
+    return GripperMagBotsAPM4330(
+        num_magbots=len(arrays[0]),
+        num_movers=3 * len(arrays[0]),
+        indices_mover_c0=arrays[0],
+        indices_mover_c1=arrays[1],
+        indices_mover_c2=arrays[2],
+        magbot_params=params if params is not None else GripperMagBotsAPM4330Params(),
+        cycle_time=CYCLE_TIME,
+    )
 
 
 def _make_model(indices=((0,), (1,), (2,))):
@@ -45,7 +53,7 @@ def _make_model(indices=((0,), (1,), (2,))):
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     # Align the minimal host movers with the generated rail mounts before calibration.
-    for bot, mover_ids in enumerate(gripper.mover_indices):
+    for bot, mover_ids in enumerate(gripper.connection_mover_indices):
         for connection, mover in enumerate(mover_ids):
             mover_site = data.site_xpos[model.site(f'm_{mover}_rail_site').id]
             mount_site = data.site_xpos[model.site(f'rail_mount_{connection}_site_{bot}').id]
@@ -80,7 +88,7 @@ def _observations(gripper, headings, mover_yaws):
     qpos[:, 2] = MOVER_Z
     qpos[:, 3] = np.cos(mover_yaws / 2)
     qpos[:, 6] = np.sin(mover_yaws / 2)
-    for bot, (c0, c1, c2) in enumerate(gripper.mover_indices):
+    for bot, (c0, c1, c2) in enumerate(gripper.connection_mover_indices):
         center = np.array([2.0 * bot, 0.0])
         heading = headings[bot]
         offset = 0.2 * np.array([np.cos(heading), np.sin(heading)])
@@ -97,7 +105,7 @@ def _targets(yaws):
 
 
 def _mover_controls(model, data, count):
-    return np.array([data.ctrl[model.actuator(f'mover_actuator_c_{i}').id] for i in range(count)])
+    return np.array([data.ctrl[model.actuator(f'magbot_mover_actuator_c_{i}').id] for i in range(count)])
 
 
 @pytest.mark.parametrize('ratio', [0.9969, 1.1])
@@ -166,9 +174,9 @@ def test_two_grippers_keep_independent_turn_counts_and_coupling(grouped_model):
         b = np.array([0.3, -0.2]) * np.sin(angle / 3)
         finger = np.array([0.4, 0.3]) * np.sin(angle / 10) ** 2
         yaw = np.empty(6)
-        yaw[gripper.indices_mover_c0] = -0.9969 * (a + b) + c
-        yaw[gripper.indices_mover_c1] = 0.9969 * (a - b) + c
-        yaw[gripper.indices_mover_c2] = -182.4376 * finger + a + c
+        yaw[gripper.connection_mover_indices[:, 0]] = -0.9969 * (a + b) + c
+        yaw[gripper.connection_mover_indices[:, 1]] = 0.9969 * (a - b) + c
+        yaw[gripper.connection_mover_indices[:, 2]] = -182.4376 * finger + a + c
         observed = _observations(gripper, c, yaw)
         if step % 7 == 0:
             observed[:, 3:] *= -1
@@ -245,6 +253,7 @@ def gripper_magbots():
     magbot_params = GripperMagBotsAPM4330Params()
     magbots = GripperMagBotsAPM4330(
         num_magbots=1,
+        num_movers=3,
         indices_mover_c0=np.array([0]),
         indices_mover_c1=np.array([1]),
         indices_mover_c2=np.array([2]),
@@ -411,6 +420,7 @@ def test_gripper_finger_roundtrip(calibrated_model):
 def test_gripper_finger_angle_to_distance_without_calibration():
     magbots = GripperMagBotsAPM4330(
         num_magbots=1,
+        num_movers=3,
         indices_mover_c0=np.array([0]),
         indices_mover_c1=np.array([1]),
         indices_mover_c2=np.array([2]),

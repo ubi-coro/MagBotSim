@@ -18,12 +18,14 @@ gainprm
 geomgroup
 geoms
 Halbach
+idx
 initialise
 lh
 macOS
 magbots
 Makespan
 matplotlib
+mixin
 mjData
 mjModel
 mjObj
@@ -61,10 +63,12 @@ resampling
 Rexroth
 rgb
 rng
+runtime
 setpoints
 sqrt
 stl
 str
+subclasses
 subclassing
 th
 timestep
@@ -79,4 +83,5 @@ xml
 XPlanar
 xy
 xyz
+yaws
 Zsh

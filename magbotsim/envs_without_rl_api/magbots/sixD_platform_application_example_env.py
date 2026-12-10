@@ -87,6 +87,7 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
             # generate custom model XML strings for the MagBot
             self.magbot = SixDPlatformMagBotsAPM4330(
                 num_magbots=self.num_magbots,
+                num_movers=self.num_movers,
                 indices_mover_a=self.indices_mover_a,
                 indices_mover_b=self.indices_mover_b,
                 cycle_time=self.cycle_time,

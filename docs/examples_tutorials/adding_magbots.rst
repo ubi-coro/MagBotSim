@@ -112,6 +112,7 @@ As usual, we customize the MuJoCo model by using the ``_custom_xml_string_callba
             # generate custom model XML strings for the two MagBots
             self.magbots = SixDPlatformMagBotsAPM4330(
                 num_magbots=self.num_magbots,
+                num_movers=self.num_movers,
                 indices_mover_a=self.indices_mover_a,
                 indices_mover_b=self.indices_mover_b,
                 cycle_time=self.cycle_time

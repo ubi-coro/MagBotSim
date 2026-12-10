@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a11 (2026-12-09)
+Pre-Release v1.4.0a12 (2026-12-10)
 ----------------------------------
 
 General
@@ -43,6 +43,17 @@ General
     - ``SixDPlatformMagBotsAPM4330.moverSetPose2PlatformSetPose()`` calculates the platform pose from the mover poses.
       ``moverDist2PlatformZPos()`` calculates platform heights from mover distances and heights. It clips distances to the allowed
       range and requires both input arrays to have the same shape.
+9. Added flexible mover coupling for Gripper and 6D-Platform MagBots through the shared ``CouplableMagBots`` base class:
+    - Movers can now be attached to or detached from a MagBot's rail mounts during the simulation using ``attach_mover()`` and
+      ``detach_mover()``. Enable this dynamic mode by creating the MagBot without assigning movers. For a fixed assignment (static mode),
+      specify the mover indices when creating the MagBot, as before. Only attached movers control the MagBot's end-effector motion.
+    - Both MagBot constructors now require ``num_movers`` as their second argument.
+    - Mover yaw actuators and welds are now named ``magbot_mover_actuator_c_{idx_mover}`` and
+      ``mover_weld_m{idx_mover}_c{idx_c}_{idx_magbot}``; controller integral terms are stored per mover.
+
+   See :ref:`mover_coupling_api_reference` for coupling modes and yaw conventions.
+10. ``MoverImpedanceController.set_joint_mask()`` optionally sets the controls of disabled DoFs to zero (``data``)
+11. 6D-Platform MagBot: Standardize platform connection order to A=0 and B=1
 
 Bug Fixes
 ^^^^^^^^^
