@@ -43,21 +43,15 @@ General
     - ``SixDPlatformMagBotsAPM4330.moverSetPose2PlatformSetPose()`` calculates the platform pose from the mover poses.
       ``moverDist2PlatformZPos()`` calculates platform heights from mover distances and heights. It clips distances to the allowed
       range and requires both input arrays to have the same shape.
-9. Added ``CouplableMagBots``, a base class of both MagBot classes that couples movers and MagBots flexibly:
-    - ``GripperMagBotsAPM4330`` and ``SixDPlatformMagBotsAPM4330`` require the number of movers in the environment (``num_movers``,
-      second argument).
-    - Dynamic mode (no mover indices): all movers carry the same mover adapter, and any mover can be attached to and detached from any
-      connection (rail mount) at runtime (``attach_mover()``, ``detach_mover()``). A mover docked at a connection that is entered from
-      the other side is rotated by pi (``MOVER_YAW_OFFSETS``).
-    - Static mode (``indices_mover_c0..c2`` / ``indices_mover_a/b``): the given movers are attached at initialization using the same
-      mechanism; the behavior is unchanged.
-    - ``GripperMagBotsAPM4330.control_gripper()`` and ``SixDPlatformMagBotsAPM4330.control_platform()`` couple only the attached movers
-      (shared implementation in ``CouplableMagBots``). The kinematic yaw of a connection without a mover is held, i.e. a parked
-      MagBot no longer moves when free movers rotate. The c-rotations of the free movers can be controlled by their impedance
-      controllers, e.g. by switching the joint mask of the controller when a mover is attached or detached (see item 10).
-    - The mover c-rotation actuators of both MagBots are named ``magbot_mover_actuator_c_{idx_mover}``, and the mover welds
-      ``mover_weld_m{idx_mover}_c{idx_c}_{idx_magbot}``. The integral terms of the mover c-rotation controllers (``integral_term``) are
-      stored per mover.
+9. Added flexible mover coupling for Gripper and 6D-Platform MagBots through the shared ``CouplableMagBots`` base class:
+    - Movers can now be attached to or detached from a MagBot's rail mounts during the simulation using ``attach_mover()`` and
+      ``detach_mover()``. Enable this dynamic mode by creating the MagBot without assigning movers. For a fixed assignment (static mode),
+      specify the mover indices when creating the MagBot, as before. Only attached movers control the MagBot's end-effector motion.
+    - Both MagBot constructors now require ``num_movers`` as their second argument.
+    - Mover yaw actuators and welds are now named ``magbot_mover_actuator_c_{idx_mover}`` and
+      ``mover_weld_m{idx_mover}_c{idx_c}_{idx_magbot}``; controller integral terms are stored per mover.
+
+   See :ref:`mover_coupling_api_reference` for coupling modes and yaw conventions.
 10. ``MoverImpedanceController.set_joint_mask()`` optionally sets the controls of disabled DoFs to zero (``data``) and no longer
     validates the joint mask.
 11. 6D-Platform MagBot: Standardize platform connection order to A=0 and B=1
