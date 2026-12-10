@@ -211,10 +211,13 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
 
     def reload_model(self, mover_start_xy_pos: np.ndarray) -> None:
         """Generate a new model XML string with new start positions for movers.
+        The configured X/Y separation of the movers assigned to each MagBot must be preserved.
 
         :param mover_start_xy_pos: a numpy array of shape (num_movers,2) containing the (x,y) starting positions of each mover
         """
-        assert np.allclose(mover_start_xy_pos[1, 0] - mover_start_xy_pos[0, 0], self.initial_mover_x_dist)
+        assert np.allclose(
+            mover_start_xy_pos[self.indices_mover_b] - mover_start_xy_pos[self.indices_mover_a], [self.initial_mover_x_dist, 0.0]
+        )
         # generate a new model XML string
         custom_model_xml_strings = self._custom_xml_string_callback(custom_model_xml_strings=self.custom_model_xml_strings_before_cb)
         model_xml_str = self.generate_model_xml_string(
