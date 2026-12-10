@@ -102,6 +102,18 @@ def test_invalid_mode_arguments() -> None:
         SixDPlatformMagBotsAPM4330(num_magbots=1, num_movers=2, indices_mover_a=indices, indices_mover_b=indices)
 
 
+@pytest.mark.parametrize('magbot_class', [GripperMagBotsAPM4330, SixDPlatformMagBotsAPM4330])
+@pytest.mark.parametrize('idx_mover', [-2, -1, 3])
+def test_static_mode_rejects_out_of_range_mover_indices(magbot_class, idx_mover) -> None:
+    """Reject negative mover indices, including the unassigned sentinel, and indices beyond the available movers."""
+    if magbot_class is GripperMagBotsAPM4330:
+        indices = dict(indices_mover_c0=np.array([idx_mover]), indices_mover_c1=np.array([0]), indices_mover_c2=np.array([1]))
+    else:
+        indices = dict(indices_mover_a=np.array([idx_mover]), indices_mover_b=np.array([0]))
+    with pytest.raises(AssertionError, match='mover indices must be'):
+        magbot_class(num_magbots=1, num_movers=3, **indices)
+
+
 ###################################################
 # Dynamic mode at runtime                         #
 ###################################################
@@ -321,6 +333,65 @@ def test_rotation_control_switching(scene) -> None:
     control_cycle(yaw_error=0.3)
     assert (np.abs(data.ctrl[impedance_c_ids]) > 1e-6).all()
     assert np.allclose(data.ctrl[magbots.mover_actuator_ids], 0.0)
+
+
+@pytest.mark.parametrize('operation', ['detach', 'reset'])
+def test_releasing_movers_clears_yaw_torque_immediately(scene, operation) -> None:
+    """Clear released movers' yaw torque before another control cycle, preserving unrelated actuator commands."""
+    magbots, _, model, data = scene
+    yaws_d = np.zeros(magbots.num_movers)
+    assignment = ASSIGNMENTS[type(magbots)]
+    for idx_c, idx_mover in assignment.items():
+        yaws_d[idx_mover] = _dock(magbots, model, data, idx_mover, idx_c)
+        magbots.attach_mover(data, idx_mover, 0, idx_c)
+    _control_magbot(magbots, model, data, yaws_d)
+    yaws_d[list(assignment.values())] += 0.2
+    _control_magbot(magbots, model, data, yaws_d)
+    data.ctrl[model.actuator('mover_actuator_c_1').id] = 0.4
+    expected_ctrl = data.ctrl.copy()
+    if operation == 'detach':
+        released_ids = magbots.mover_actuator_ids[[assignment[0]]]
+        assert magbots.detach_mover(data, 0, 0) == assignment[0]
+    else:
+        released_ids = magbots.mover_actuator_ids[list(assignment.values())]
+        magbots.reset_mover_coupling(data)
+    assert (np.abs(expected_ctrl[released_ids]) > 0.1).all()
+    expected_ctrl[released_ids] = 0.0
+    np.testing.assert_array_equal(data.ctrl, expected_ctrl)
+    mujoco.mj_forward(model, data)
+    np.testing.assert_array_equal(data.actuator_force[released_ids], 0.0)
+
+
+@pytest.mark.parametrize('argument', ['idx_mover', 'idx_magbot', 'idx_c'])
+@pytest.mark.parametrize('invalid_index', [-2, -1, None], ids=['negative', 'sentinel', 'upper_bound'])
+def test_attach_rejects_out_of_range_indices_without_mutating_state(scene, argument, invalid_index) -> None:
+    """Reject invalid indices before activating welds, including negative aliases of an already attached mover."""
+    magbots, _, _, data = scene
+    magbots.attach_mover(data, magbots.num_movers - 2, 0, 0)
+    args = dict(idx_mover=0, idx_magbot=0, idx_c=1)
+    limits = dict(idx_mover=magbots.num_movers, idx_magbot=magbots.num_magbots, idx_c=magbots.NUM_CONNECTIONS)
+    args[argument] = limits[argument] if invalid_index is None else invalid_index
+    welds, attachments = data.eq_active.copy(), magbots.connection_mover_indices.copy()
+    with pytest.raises(AssertionError, match='index out of range'):
+        magbots.attach_mover(data, **args)
+    np.testing.assert_array_equal(data.eq_active, welds)
+    np.testing.assert_array_equal(magbots.connection_mover_indices, attachments)
+
+
+@pytest.mark.parametrize('argument', ['idx_magbot', 'idx_c'])
+@pytest.mark.parametrize('invalid_index', [-1, None], ids=['negative', 'upper_bound'])
+def test_detach_rejects_out_of_range_indices_without_mutating_state(scene, argument, invalid_index) -> None:
+    """Reject invalid indices instead of detaching a connection through negative indexing."""
+    magbots, _, _, data = scene
+    magbots.attach_mover(data, 0, 0, magbots.NUM_CONNECTIONS - 1)
+    args = dict(idx_magbot=0, idx_c=magbots.NUM_CONNECTIONS - 1)
+    limits = dict(idx_magbot=magbots.num_magbots, idx_c=magbots.NUM_CONNECTIONS)
+    args[argument] = limits[argument] if invalid_index is None else invalid_index
+    welds, attachments = data.eq_active.copy(), magbots.connection_mover_indices.copy()
+    with pytest.raises(AssertionError, match='index out of range'):
+        magbots.detach_mover(data, **args)
+    np.testing.assert_array_equal(data.eq_active, welds)
+    np.testing.assert_array_equal(magbots.connection_mover_indices, attachments)
 
 
 @pytest.mark.parametrize(

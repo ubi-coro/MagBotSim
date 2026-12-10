@@ -123,6 +123,9 @@ class CouplableMagBots:
         else:
             connection_mover_indices = np.asarray(connection_mover_indices, dtype=int)
             assert connection_mover_indices.shape == (num_magbots, self.NUM_CONNECTIONS)
+            assert ((connection_mover_indices >= 0) & (connection_mover_indices < num_movers)).all(), (
+                'mover indices must be between 0 and num_movers - 1'
+            )
             assert len(np.unique(connection_mover_indices)) == connection_mover_indices.size, 'each mover can only carry one rail mount'
             self.mover_adapter_yaws = np.full(num_movers, np.nan)
             for idx_c in range(0, self.NUM_CONNECTIONS):
@@ -193,6 +196,9 @@ class CouplableMagBots:
         :param idx_magbot: the index of the MagBot
         :param idx_c: the index of the connection (no mover must be attached)
         """
+        assert 0 <= idx_mover < self.num_movers, 'mover index out of range'
+        assert 0 <= idx_magbot < self.num_magbots, 'MagBot index out of range'
+        assert 0 <= idx_c < self.NUM_CONNECTIONS, 'connection index out of range'
         assert not np.isnan(self.mover_adapter_yaws[idx_mover]), f'mover {idx_mover} has no adapter'
         assert not self.connections_carried[idx_magbot, idx_c], f'connection {idx_c} of MagBot {idx_magbot} is already carried'
         assert not (self.connection_mover_indices == idx_mover).any(), f'mover {idx_mover} is already attached'
@@ -201,17 +207,20 @@ class CouplableMagBots:
         self._on_mover_attached(idx_magbot=idx_magbot, idx_c=idx_c)
 
     def detach_mover(self, data: MjData, idx_magbot: int, idx_c: int) -> int:
-        """Detach the mover from a connection, i.e. deactivate the weld between the mover adapter and the rail mount. The rail mount should
-        be held otherwise, e.g. by a station.
+        """Detach the mover from a connection, deactivate its weld and immediately clear its MagBot yaw actuator command. The rail mount
+        should be held otherwise, e.g. by a station.
 
         :param data: mjData of the MuJoCo environment
         :param idx_magbot: the index of the MagBot
         :param idx_c: the index of the connection (a mover must be attached)
         :return: the index of the detached mover
         """
+        assert 0 <= idx_magbot < self.num_magbots, 'MagBot index out of range'
+        assert 0 <= idx_c < self.NUM_CONNECTIONS, 'connection index out of range'
         assert self.connections_carried[idx_magbot, idx_c], f'no mover is attached to connection {idx_c} of MagBot {idx_magbot}'
         idx_mover = int(self.connection_mover_indices[idx_magbot, idx_c])
         data.eq_active[self.eq_ids_mover_weld[idx_mover, idx_magbot, idx_c]] = 0
+        data.ctrl[self.mover_actuator_ids[idx_mover]] = 0.0
         self.connection_mover_indices[idx_magbot, idx_c] = NO_INDEX
         self._on_mover_detached(idx_magbot=idx_magbot, idx_c=idx_c)
         return idx_mover
@@ -221,11 +230,12 @@ class CouplableMagBots:
         attached) and reset the state of the MagBot controllers.
 
         :param data: mjData of the MuJoCo environment, defaults to None. If specified, the welds are activated according to the initial
-            attachments (after ``mujoco.mj_resetData()``, the welds are already in this state).
+            attachments and all MagBot mover yaw actuator commands are cleared (already done by ``mujoco.mj_resetData()``).
         """
         self.connection_mover_indices = self.initial_connection_mover_indices.copy()
         self._connections_attached_at_runtime[:] = False
         if data is not None:
+            data.ctrl[self.mover_actuator_ids[self.adapter_mover_indices]] = 0.0
             data.eq_active[self.eq_ids_mover_weld[self.adapter_mover_indices]] = 0
             indices_magbot, indices_c, indices_mover = self.get_carried_connections()
             data.eq_active[self.eq_ids_mover_weld[indices_mover, indices_magbot, indices_c]] = 1
