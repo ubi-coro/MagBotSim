@@ -584,9 +584,9 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
             ]
             if self.station_proxies is not None:
                 # the rail mount proxies are located directly below the rotation plates and bevel gears of the rail mounts
-                for idx_c, bevel_gear in enumerate(['bevel_gear_A_0', 'bevel_gear_B_0']):
+                for idx_c, (idx_plate, bevel_gear) in enumerate([(1, 'bevel_gear_B_0'), (0, 'bevel_gear_A_0')]):
                     platform_contact_list += [
-                        f'\t\t<exclude body1="rail_mount_{idx_c}_{idx_magbot}_proxy" body2="rotation_plate_{idx_c}_{idx_magbot}"/>',
+                        f'\t\t<exclude body1="rail_mount_{idx_c}_{idx_magbot}_proxy" body2="rotation_plate_{idx_plate}_{idx_magbot}"/>',
                         f'\t\t<exclude body1="rail_mount_{idx_c}_{idx_magbot}_proxy" body2="{bevel_gear}_{idx_magbot}"/>',
                     ]
             platform_contact_xml_str = '\n'.join(platform_contact_list)
