@@ -5,7 +5,7 @@ from mujoco import MjModel, MjData
 from scipy.interpolate import CubicSpline
 from magbotsim.utils import rotations_utils, mujoco_utils
 from magbotsim.utils.rotations_utils import ContinuousYawExtractor
-from magbotsim.stations.station_collision_proxies import StationCollisionProxies
+from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxies
 from magbotsim.magbots.mover_coupling import CouplableMagBots
 
 
@@ -69,9 +69,9 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         defaults to None
     :param magbot_params: an instance of GripperMagBotsAPM4330Params, defaults to None (default parameters)
     :param cycle_time: the cycle time used in the BasicMagBotEnv (usually 1ms), defaults to 0.001
-    :param station_proxies: the hidden collision proxies for the station switch, defaults to None. If specified, the rail mount
-        meshes are visual-only and each rail mount gets a collision proxy (see ``StationCollisionProxies``), which is required to park the
-        MagBot in stations. If None, the rail mount meshes collide as usual.
+    :param station_proxies: the hidden collision proxies for docking and handover at docking stations, defaults to None. If specified,
+        the rail mount meshes are visual-only and each rail mount gets a collision proxy (see ``DockingCollisionProxies``), required
+        to park the MagBot in stations. If None, the rail mount meshes collide as usual.
     """
 
     # default configuration in which the MagBot XML is generated: distance between the rail mounts of connection 0 and 1 (= mover
@@ -100,7 +100,7 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         indices_mover_c2: np.ndarray | None = None,
         magbot_params: GripperMagBotsAPM4330Params | None = None,
         cycle_time: float = 0.001,
-        station_proxies: StationCollisionProxies | None = None,
+        station_proxies: DockingCollisionProxies | None = None,
     ) -> None:
         self.num_magbots = num_magbots
         self.station_proxies = station_proxies

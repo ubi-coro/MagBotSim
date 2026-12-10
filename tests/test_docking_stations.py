@@ -10,12 +10,12 @@ import magbotsim
 from magbotsim import (
     GripperMagBotsAPM4330,
     GripperMagBotsAPM4330Params,
-    GripperStation,
+    GripperMagBotDockingStation,
     MoverImpedanceController,
-    PlatformStation,
+    SixDPlatformMagBotDockingStation,
     SixDPlatformMagBotsAPM4330,
-    StationCollisionProxies,
-    StationHandover,
+    DockingCollisionProxies,
+    DockingHandover,
 )
 from magbotsim.magbots.mover_coupling import NO_INDEX, wrap_angle
 
@@ -28,16 +28,16 @@ STATION_POS = np.array([0.6, 1.2, 0.01])  # [m] station anchor
 STATION_YAW = np.deg2rad(-60.0)  # [rad] neither the MagBot nor the station axes are aligned with the world axes
 STEP = 0.0005  # [m] movement of a mover set position per call of update() (smaller than switch_tol)
 NUM_MOVERS = {GripperMagBotsAPM4330: 4, SixDPlatformMagBotsAPM4330: 3}  # one more mover than connections
-STATION_CLASSES = {GripperMagBotsAPM4330: GripperStation, SixDPlatformMagBotsAPM4330: PlatformStation}
+STATION_CLASSES = {GripperMagBotsAPM4330: GripperMagBotDockingStation, SixDPlatformMagBotsAPM4330: SixDPlatformMagBotDockingStation}
 YAWS = np.deg2rad([-180.0, -135.0, -90.0, -60.0, 0.0, 45.0, 90.0, 180.0])
 
 
 ###################################################
-# Station geometry                                #
+# Docking station geometry                        #
 ###################################################
 
 
-@pytest.mark.parametrize('station_class', [GripperStation, PlatformStation])
+@pytest.mark.parametrize('station_class', [GripperMagBotDockingStation, SixDPlatformMagBotDockingStation])
 @pytest.mark.parametrize('yaw', YAWS)
 def test_station_mover_poses(station_class: type, yaw: float) -> None:
     """The mover poses in the station follow the station pose, and the kinematic connection yaws (mover yaws - yaw offsets) are equal."""
@@ -54,7 +54,7 @@ def test_station_mover_poses(station_class: type, yaw: float) -> None:
     assert np.allclose(kinematic_yaws, wrap_angle(yaw + station.MOVER_REL_YAW), rtol=0.0, atol=1e-12)
 
 
-@pytest.mark.parametrize('station_class', [GripperStation, PlatformStation])
+@pytest.mark.parametrize('station_class', [GripperMagBotDockingStation, SixDPlatformMagBotDockingStation])
 @pytest.mark.parametrize('yaw', YAWS)
 def test_is_along_entry_axis(station_class: type, yaw: float) -> None:
     """The movers enter along the y-axis of the station body frame, the MagBot is taken out along its x-axis."""
@@ -70,12 +70,12 @@ def test_is_along_entry_axis(station_class: type, yaw: float) -> None:
 
 def test_default_geometry() -> None:
     """The stations fit the default configuration of the MagBots, in which the MagBot XML is generated."""
-    xy = GripperStation.MOVER_REL_XY_POS
+    xy = GripperMagBotDockingStation.MOVER_REL_XY_POS
     assert np.linalg.norm(xy[1] - xy[0]) == pytest.approx(GripperMagBotsAPM4330.DEFAULT_M0M1_DIST, abs=1e-12)
     # mover 2 is located on the perpendicular bisector of mover 0 and mover 1 at the distance DEFAULT_M2_OFFSET
     assert np.allclose(xy[2] - 0.5 * (xy[0] + xy[1]), [GripperMagBotsAPM4330.DEFAULT_M2_OFFSET, 0.0], rtol=0.0, atol=1e-12)
     assert GripperMagBotsAPM4330.DEFAULT_M2_OFFSET == pytest.approx(0.12, abs=1e-5)
-    xy = PlatformStation.MOVER_REL_XY_POS
+    xy = SixDPlatformMagBotDockingStation.MOVER_REL_XY_POS
     assert np.linalg.norm(xy[0] - xy[1]) == pytest.approx(SixDPlatformMagBotsAPM4330.DEFAULT_MOVER_DIST, abs=1e-12)
 
 
@@ -90,10 +90,10 @@ def test_gripper_station_mover_pose_round_trip(yaw: float) -> None:
     magbots._set_finger_calibration(
         finger_distances=0.0002 + 0.0226 * np.sin(0.5 * np.pi * finger_angles / 1.07), finger_angles=finger_angles
     )
-    station = GripperStation(pos=STATION_POS, yaw=yaw)
+    station = GripperMagBotDockingStation(pos=STATION_POS, yaw=yaw)
     # the kinematics use the kinematic connection yaws (without the yaw offsets of the docked movers)
     station_mover_poses = station.get_mover_poses(z_m=MOVER_Z)[np.newaxis]
-    station_mover_poses[:, :, 5] -= GripperStation.MOVER_YAW_OFFSETS
+    station_mover_poses[:, :, 5] -= GripperMagBotDockingStation.MOVER_YAW_OFFSETS
 
     gripper_pose = magbots.moverSetPose2GripperSetPose(mover_poses=station_mover_poses)
     mover_poses_rt = magbots.gripperSetPose2MoverSetPose(gripper_pose_d=gripper_pose, z_m=MOVER_Z)
@@ -108,9 +108,9 @@ def test_gripper_station_mover_pose_round_trip(yaw: float) -> None:
 def test_platform_station_mover_pose_round_trip(yaw: float) -> None:
     """The platform pose deduced from the station mover poses maps exactly to the station mover poses, and the platform is not tilted."""
     magbots = SixDPlatformMagBotsAPM4330(num_magbots=1, num_movers=2)
-    station = PlatformStation(pos=STATION_POS, yaw=yaw)
+    station = SixDPlatformMagBotDockingStation(pos=STATION_POS, yaw=yaw)
     station_mover_poses = station.get_mover_poses(z_m=MOVER_Z)
-    station_mover_poses[:, 5] -= PlatformStation.MOVER_YAW_OFFSETS
+    station_mover_poses[:, 5] -= SixDPlatformMagBotDockingStation.MOVER_YAW_OFFSETS
     mover_poses = station_mover_poses[np.newaxis]
 
     platform_pose = magbots.moverSetPose2PlatformSetPose(mover_poses=mover_poses)
@@ -118,7 +118,7 @@ def test_platform_station_mover_pose_round_trip(yaw: float) -> None:
 
     assert np.allclose(mover_poses_rt, mover_poses, rtol=0.0, atol=1e-9)
     assert np.allclose(platform_pose[0, 3:5], 0.0, atol=1e-9)
-    assert platform_pose[0, 5] == pytest.approx(wrap_angle(yaw + PlatformStation.MOVER_REL_YAW), abs=1e-12)
+    assert platform_pose[0, 5] == pytest.approx(wrap_angle(yaw + SixDPlatformMagBotDockingStation.MOVER_REL_YAW), abs=1e-12)
 
 
 ###################################################
@@ -164,8 +164,8 @@ def _build_model(parts: dict, station, handover_xml: str, proxies, actuators: st
     return mujoco.MjModel.from_xml_string(xml)
 
 
-def _make_model(magbot_class: type, proxies: StationCollisionProxies | None = None):
-    """Create a MagBot (dynamic mode) in a station, an impedance controller per mover and the station handover."""
+def _make_model(magbot_class: type, proxies: DockingCollisionProxies | None = None):
+    """Create a MagBot (dynamic mode) in a docking station, an impedance controller per mover and the handover handler."""
     num_movers = NUM_MOVERS[magbot_class]
     magbots = magbot_class(num_magbots=1, num_movers=num_movers, cycle_time=CYCLE_TIME, station_proxies=proxies)
     station = STATION_CLASSES[magbot_class](pos=STATION_POS, yaw=STATION_YAW)
@@ -178,11 +178,11 @@ def _make_model(magbot_class: type, proxies: StationCollisionProxies | None = No
             model=model,
             mover_joint_name=f'mover_joint_{i}',
             mover_half_height=MOVER_HALF_HEIGHT,
-            joint_mask=StationHandover.JOINT_MASK_FREE.copy(),
+            joint_mask=DockingHandover.JOINT_MASK_FREE.copy(),
         )
         for i in range(num_movers)
     ]
-    handover = StationHandover(stations=[station], magbots=magbots, impedance_controllers=controllers)
+    handover = DockingHandover(stations=[station], magbots=magbots, impedance_controllers=controllers)
     impedance_actuators = ''.join(controller.generate_actuator_xml_string(idx_mover=i) for i, controller in enumerate(controllers))
     model = _build_model(parts, station, handover.generate_equality_xml_str(), proxies, magbot_actuators + impedance_actuators)
     for controller in controllers:
@@ -217,7 +217,7 @@ def _set_mover_pose(model: mujoco.MjModel, data: mujoco.MjData, idx_mover: int, 
     mujoco.mj_forward(model, data)
 
 
-def _dock(handover: StationHandover, model: mujoco.MjModel, data: mujoco.MjData, idx_mover: int, idx_c: int, yaw_error: float = 0.0):
+def _dock(handover: DockingHandover, model: mujoco.MjModel, data: mujoco.MjData, idx_mover: int, idx_c: int, yaw_error: float = 0.0):
     """Move a free mover to the parked rail mount of a connection with the docking yaw (plus ``yaw_error``). Returns the mover set
     positions of all movers (the other movers stay where they are).
     """
@@ -227,17 +227,17 @@ def _dock(handover: StationHandover, model: mujoco.MjModel, data: mujoco.MjData,
     return np.array([data.qpos[adr : adr + 2] for adr in adrs])
 
 
-def _axes(handover: StationHandover) -> tuple[np.ndarray, np.ndarray]:
+def _axes(handover: DockingHandover) -> tuple[np.ndarray, np.ndarray]:
     """Return the entry axis and the take-out axis of the station in the world frame."""
     rot = handover.stations[0].rotation_matrix_xy()
     return rot @ np.array([0.0, 1.0]), rot @ np.array([1.0, 0.0])
 
 
-def _station_weld_active(handover: StationHandover, data: mujoco.MjData) -> np.ndarray:
+def _station_weld_active(handover: DockingHandover, data: mujoco.MjData) -> np.ndarray:
     return data.eq_active[handover.eq_ids_station_weld[0, :, 0]].astype(bool)
 
 
-def _joint_masks_c(handover: StationHandover) -> np.ndarray:
+def _joint_masks_c(handover: DockingHandover) -> np.ndarray:
     return np.array([controller.joint_mask[5] for controller in handover.impedance_controllers])
 
 
@@ -247,7 +247,7 @@ def test_model(magbot_class: type, use_proxies: bool) -> None:
     """The model with the MagBot generated in the station compiles with and without collision proxies. The rail mounts are located
     exactly at the nominal mover positions of the station (default configuration of the MagBot), and all station welds are inactive.
     """
-    handover, model = _make_model(magbot_class, proxies=StationCollisionProxies() if use_proxies else None)
+    handover, model = _make_model(magbot_class, proxies=DockingCollisionProxies() if use_proxies else None)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
 
@@ -262,7 +262,7 @@ def test_model(magbot_class: type, use_proxies: bool) -> None:
     assert len(set(handover.eq_ids_station_weld.flatten())) == handover.num_connections
     assert not data.eq_active[handover.eq_ids_station_weld.flatten()].any()
     assert not handover.connections_parked.any()
-    pin_geoms = [model.geom(i).name for i in range(model.ngeom) if model.geom(i).name.startswith(StationCollisionProxies.PROXY_NAME_PREFIX)]
+    pin_geoms = [model.geom(i).name for i in range(model.ngeom) if model.geom(i).name.startswith(DockingCollisionProxies.PROXY_NAME_PREFIX)]
     assert any('_pins_' in name for name in pin_geoms) == use_proxies
 
 
@@ -272,7 +272,7 @@ def _proxy_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> set[tuple[str
         (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g1), mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g2))
         for g1, g2 in data.contact.geom[: data.ncon]
     ]
-    prefix = StationCollisionProxies.PROXY_NAME_PREFIX
+    prefix = DockingCollisionProxies.PROXY_NAME_PREFIX
     return {(n1, n2) for n1, n2 in names if (n1 or '').startswith(prefix) or (n2 or '').startswith(prefix)}
 
 
@@ -280,15 +280,15 @@ def _proxy_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> set[tuple[str
 def test_end_cap(magbot_class: type) -> None:
     """The end cap of the rail rod (end flange of the mover adapter) does not collide if a mover enters a rail mount correctly, but
     hits the jaws if the mover overshoots the docked position or if the mover is rotated by pi and enters from the entry side. From the
-    round side of the rail mount, a mover rotated by pi fits through the jaws (this is why ``StationHandover.update()`` checks the mover
+    round side of the rail mount, a mover rotated by pi fits through the jaws (this is why ``DockingHandover.update()`` checks the mover
     yaw).
     """
-    handover, model = _make_model(magbot_class, proxies=StationCollisionProxies())
+    handover, model = _make_model(magbot_class, proxies=DockingCollisionProxies())
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     entry_axis, _ = _axes(handover)
     station = handover.stations[0]
-    end_cap = f'{StationCollisionProxies.PROXY_NAME_PREFIX}m_0_rail_rod_end_cap'
+    end_cap = f'{DockingCollisionProxies.PROXY_NAME_PREFIX}m_0_rail_rod_end_cap'
     shift = 0.07  # [m] the end cap of a mover rotated by pi reaches the jaws, the rail rod is inside the channel
 
     def contacts(idx_c: int, yaw_error: float, entry_side_dist: float) -> set[tuple[str, str]]:
@@ -300,7 +300,7 @@ def test_end_cap(magbot_class: type) -> None:
 
     def end_cap_hits_jaws(idx_c: int, yaw_error: float, entry_side_dist: float) -> bool:
         """Whether the end cap of mover 0 is in contact with the rail mount proxy of connection idx_c."""
-        rail_mount_proxy = f'{StationCollisionProxies.PROXY_NAME_PREFIX}rail_mount_{idx_c}_0_proxy_'
+        rail_mount_proxy = f'{DockingCollisionProxies.PROXY_NAME_PREFIX}rail_mount_{idx_c}_0_proxy_'
         hits = contacts(idx_c, yaw_error=yaw_error, entry_side_dist=entry_side_dist)
         return any(end_cap in pair and any(name.startswith(rail_mount_proxy) for name in pair) for pair in hits)
 
@@ -394,7 +394,7 @@ def test_mover_yaw_from_adapter(scene) -> None:
         assert wrap_angle(handover.get_mover_yaw(data=data, idx_mover=2) - yaw) == pytest.approx(0.0, abs=1e-9)
 
 
-def _leave(handover: StationHandover, model, data, mover_xy: np.ndarray, idx_mover: int, direction: np.ndarray, num_steps: int = 3):
+def _leave(handover: DockingHandover, model, data, mover_xy: np.ndarray, idx_mover: int, direction: np.ndarray, num_steps: int = 3):
     """Call ``update()`` while the set position of a mover moves from its current position in ``direction`` (other movers hold)."""
     mover_pos_d = mover_xy.copy()
     handover.reset_handover_detection()
@@ -481,12 +481,16 @@ def test_reset_handover_detection(scene) -> None:
 def test_invalid_arguments(station_model) -> None:
     handover, _ = station_model
     with pytest.raises(AssertionError):  # static mode
-        StationHandover(
+        DockingHandover(
             stations=handover.stations,
             magbots=SixDPlatformMagBotsAPM4330(num_magbots=1, num_movers=2, indices_mover_a=np.array([0]), indices_mover_b=np.array([1])),
         )
     with pytest.raises(AssertionError):  # station type does not fit the MagBot type
-        other = GripperStation if isinstance(handover.stations[0], PlatformStation) else PlatformStation
-        StationHandover(stations=[other(pos=STATION_POS)], magbots=handover.magbots)
+        other = (
+            GripperMagBotDockingStation
+            if isinstance(handover.stations[0], SixDPlatformMagBotDockingStation)
+            else SixDPlatformMagBotDockingStation
+        )
+        DockingHandover(stations=[other(pos=STATION_POS)], magbots=handover.magbots)
     with pytest.raises(AssertionError):  # one impedance controller per mover
-        StationHandover(stations=handover.stations, magbots=handover.magbots, impedance_controllers=handover.impedance_controllers[:1])
+        DockingHandover(stations=handover.stations, magbots=handover.magbots, impedance_controllers=handover.impedance_controllers[:1])

@@ -1,14 +1,14 @@
 import numpy as np
 
 from magbotsim.magbots.gripper import GripperMagBotsAPM4330
-from magbotsim.stations.station import Station
+from magbotsim.reconfigurability.docking_station import DockingStation
 
 
-class GripperStation(Station):
-    """A station in which a Gripper MagBot can be parked, i.e. the movers can leave the MagBot in the station and pick it up again.
+class GripperMagBotDockingStation(DockingStation):
+    """A docking station for a Gripper MagBot, allowing its movers to put it back, undock and leave, then dock again for pick-up.
     The station consists of the m0, m1 and m2 station parts and the m2 mount. The parts have a fixed relative position to each other.
     The station m2 mount is used as the anchor, i.e. it is located at the origin of the station body frame. The station fits the default
-    configuration of the MagBot, i.e. the MagBot can be generated directly in the station (see ``Station`` for the entry and take-out
+    configuration of the MagBot, i.e. the MagBot can be generated directly in the station (see ``DockingStation`` for the entry and take-out
     axes and the collision proxies).
 
     :param pos: the (x, y, z) position of the m2 mount in the world frame [m]
@@ -20,7 +20,8 @@ class GripperStation(Station):
     # [m] distance between mover 2 and the line through mover 0 and mover 1 (approx. 0.12 m); derived from the kinematics of the default
     # Gripper MagBot, so that the mover poses in the station are exactly reachable (see get_mover_poses)
     MAGBOT_M2_OFFSET = GripperMagBotsAPM4330.DEFAULT_M2_OFFSET
-    MOVER_C0C1_REL_X_POS = Station.MOVER_C0C1_REL_X_POS  # [m] x-pos of the movers attached to connection 0 and 1 relative to the m2 mount
+    # [m] x-pos of the movers attached to connection 0 and 1 relative to the m2 mount
+    MOVER_C0C1_REL_X_POS = DockingStation.MOVER_C0C1_REL_X_POS
 
     # mover positions at which the MagBot is located in the station relative to the m2 mount (station body frame)
     MOVER_REL_XY_POS = np.array(
@@ -35,9 +36,9 @@ class GripperStation(Station):
     # the mover docked at connection 0 is rotated by pi (all movers carry the standard mover adapter, see CouplableMagBots)
     MOVER_YAW_OFFSETS = GripperMagBotsAPM4330.MOVER_YAW_OFFSETS
     MESH_ASSETS = {
-        'station_m0m1_mesh': './misc/reconfiguration_benchmark/station_m0m1.stl',
-        'station_mount_m2_mesh': './misc/reconfiguration_benchmark/station_mount_m2.stl',
-        'station_m2_mesh': './misc/reconfiguration_benchmark/station_m2.stl',
+        'station_m0m1_mesh': './misc/magbot_reconfigurability_APM4330/docking_station_m0m1.stl',
+        'station_mount_m2_mesh': './misc/magbot_reconfigurability_APM4330/docking_station_mount_m2.stl',
+        'station_m2_mesh': './misc/magbot_reconfigurability_APM4330/docking_station_m2.stl',
     }
 
     # [m] y-pos of the m0/m1 station meshes relative to the m2 mount (station body frame, before the mesh origin correction)

@@ -7,7 +7,7 @@ import mujoco
 from mujoco import MjModel, MjData
 from gymnasium import logger
 from magbotsim.utils import rotations_utils, mujoco_utils
-from magbotsim.stations.station_collision_proxies import StationCollisionProxies
+from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxies
 from magbotsim.magbots.mover_coupling import CouplableMagBots
 from magbotsim.utils.rotations_utils import ContinuousYawExtractor
 
@@ -22,16 +22,16 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
     :param indices_mover_b: static mode: a numpy array of shape (num_magbots,) containing all indices of movers controlling the
         beta-rotation (around y-axis) of a platform, defaults to None
     :param cycle_time: the cycle time used in the BasicMagBotEnv (usually 1ms), defaults to 0.001
-    :param station_proxies: the hidden collision proxies for the station switch, defaults to None. If specified, the rail mount and mover
-        adapter meshes are visual-only, each rail mount gets a collision proxy and each mover adapter a rail rod (see
-        ``StationCollisionProxies``), which is required to park the MagBot in stations. If None, the meshes collide as usual.
+    :param station_proxies: the hidden collision proxies for docking and handover at docking stations, defaults to None. If specified,
+        the rail mount and mover adapter meshes are visual-only, each rail mount gets a collision proxy and each mover adapter a rail
+        rod (see ``DockingCollisionProxies``), which is required to park the MagBot in stations. If None, the meshes collide as usual.
 
     The rail mounts are numbered as connections: connection 0 (``rail_mount_0``) is attached to the mover that controls the alpha-rotation
     (mover a), connection 1 (``rail_mount_1``) to the mover that controls the beta-rotation (mover b). The movers are coupled with the
     connections as described in ``CouplableMagBots``: either the movers attached to the connections are specified (static mode:
     ``indices_mover_a`` and ``indices_mover_b``) or not (dynamic mode), in which case the movers are attached to and detached from the
     connections at runtime (``attach_mover()``, ``detach_mover()``). The body frames of both rail mounts
-    follow the convention of ``StationCollisionProxies``: the x-axis is the axis along which an empty mover enters or leaves the rail mount
+    follow the convention of ``DockingCollisionProxies``: the x-axis is the axis along which an empty mover enters or leaves the rail mount
     and the flat side of the rail mount is located at -x.
     """
 
@@ -57,7 +57,7 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         indices_mover_a: np.ndarray | None = None,
         indices_mover_b: np.ndarray | None = None,
         cycle_time: float = 0.001,
-        station_proxies: StationCollisionProxies | None = None,
+        station_proxies: DockingCollisionProxies | None = None,
     ) -> None:
         self.num_magbots = num_magbots
         self.station_proxies = station_proxies

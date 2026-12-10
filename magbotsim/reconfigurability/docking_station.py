@@ -1,21 +1,21 @@
 import numpy as np
 
-from magbotsim.stations.station_collision_proxies import StationCollisionProxies
+from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxies
 
 
-class Station:
-    """Base class of a station in which a MagBot can be parked, i.e. the movers can leave the MagBot in the station and pick it up again.
+class DockingStation:
+    """Base class of a docking station in which a MagBot can be parked while its movers undock and leave, then dock again for pick-up.
     A station consists of several station parts with a fixed relative position to each other. Each connection (rail mount) of the
     MagBot is held by the pins of one station part. The station is anchored at a reference point (origin of the station body frame),
     e.g. a mount point on an aluminum extrusion. The station fits the default configuration of the MagBot, i.e. the MagBot can be
     generated directly in the station.
 
-    The movers enter and leave the station along the y-axis of the station body frame (rail mounts welded to the station). The
-    MagBot is taken out of the station and moved back into it along the x-axis of the station body frame (rail mounts welded to the
-    movers).
+    Movers dock with and undock from the parked rail mounts along the y-axis of the station body frame (rail mounts welded to the
+    station). Pick-up and put-back move the MagBot along the x-axis of the station body frame (rail mounts welded to the movers).
+    The handover switches each rail mount's weld between the station and a mover (see ``DockingHandover``).
 
-    The station meshes are visual-only. If a ``StationCollisionProxies`` instance is specified in ``generate_body_xml_str()``, the
-    station gets hidden pins as collision proxies, which hold the parked rail mounts (see ``StationCollisionProxies``).
+    The station meshes are visual-only. If a ``DockingCollisionProxies`` instance is specified in ``generate_body_xml_str()``, the
+    station gets hidden pins as collision proxies, which hold the parked rail mounts (see ``DockingCollisionProxies``).
 
     Subclasses define the mover positions in the station (``MOVER_REL_XY_POS``), the entry sides (``MOVER_ENTRY_SIGNS``), the mesh
     assets (``MESH_ASSETS``) and the station part geoms (``_mesh_geoms_xml_str()``).
@@ -39,7 +39,7 @@ class Station:
     # mesh assets of the station: {mesh name: file relative to the mesh directory}
     MESH_ASSETS: dict[str, str] = {}
 
-    # station part that holds a single rail mount and is mounted directly to the extrusion (station_m0m1.stl)
+    # station part that holds a single rail mount and is mounted directly to the extrusion (docking_station_m0m1.stl)
     MOVER_C0C1_REL_X_POS = 0.0851  # [m] x-pos of the movers held by this station part relative to the anchor (station body frame)
     STATION_M0M1_X_OFFSET = 0.05665  # [m] offset of the station part mesh in its x-direction (mesh frame)
     # z-pos of the station part mesh relative to the anchor, such that the station pins are centered in the holes of the rail mounts
@@ -105,7 +105,7 @@ class Station:
         return '\n'.join(assets_list)
 
     def _station_m0m1_geom_xml_str(self, geom_name: str, mover_y_pos: float) -> str:
-        """Generate the XML string of a station part (station_m0m1.stl) that holds the rail mount of a mover at the y-pos
+        """Generate the XML string of a station part (docking_station_m0m1.stl) that holds the rail mount of a mover at the y-pos
         ``mover_y_pos`` (station body frame). The mesh is rotated by -90 deg, i.e. the mesh x-direction corresponds to the -y-direction
         of the station body.
 
@@ -127,10 +127,10 @@ class Station:
         """
         raise NotImplementedError
 
-    def generate_body_xml_str(self, proxies: StationCollisionProxies | None = None, rail_mount_z: float | None = None) -> str:
+    def generate_body_xml_str(self, proxies: DockingCollisionProxies | None = None, rail_mount_z: float | None = None) -> str:
         """Generate the XML string for the station body.
 
-        :param proxies: the hidden collision proxies for the station switch, defaults to None. If specified, the station pins are
+        :param proxies: the hidden collision proxies for docking and handover, defaults to None. If specified, the station pins are
             added to the station body. If None, the station does not collide with anything.
         :param rail_mount_z: the z-pos of the rail mount origin of a parked MagBot in the world frame [m], i.e. the z-pos of the mover
             adapter (mover z-pos + mover half height + 0.006 m). Required if ``proxies`` is specified.

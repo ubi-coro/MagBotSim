@@ -5,17 +5,18 @@ import numpy as np
 from mujoco import MjData, MjModel
 
 from magbotsim.magbots.mover_coupling import NO_INDEX, CouplableMagBots, wrap_angle
-from magbotsim.stations.station import Station
+from magbotsim.reconfigurability.docking_station import DockingStation
 from magbotsim.utils.impedance_control import MoverImpedanceController
 
 
-class StationHandover:
-    """Handover of the rail mounts of MagBots between stations and movers, i.e. the movers can park a MagBot in a station, leave it there
-    and pick it up again. Each rail mount (connection) is either parked in a station (welded to the station) or carried by a mover
-    (welded to the mover adapter, see ``CouplableMagBots``). The MagBots must use the dynamic mover coupling, i.e. any mover can be
-    attached to any connection.
+class DockingHandover:
+    """Handover of MagBot rail mounts between docking stations and movers during pick-up and put-back. A parked rail mount (connection)
+    is welded to a station; a carried rail mount is welded to a mover adapter (see ``CouplableMagBots``). The MagBots must use dynamic
+    mover coupling, i.e. any mover can be attached to any connection.
 
-    The rail mounts are switched explicitly (``pick_up()``, ``put_back()``) or automatically based on the mover set positions
+    Docking and undocking describe the mechanical engagement and disengagement of a mover adapter with a parked rail mount.
+    The handover changes which body holds the rail mount: from station to mover at pick-up, or from mover to station at put-back.
+    It is performed explicitly (``pick_up()``, ``put_back()``) or automatically based on the mover set positions
     (``update()``, which must be called before each MuJoCo integrator step). If impedance controllers are specified, the c-rotation of a
     mover is controlled by the MagBot while the mover is attached to a connection, and by its impedance controller otherwise
     (``JOINT_MASK_ATTACHED``, ``JOINT_MASK_FREE``).
@@ -23,7 +24,7 @@ class StationHandover:
     The model must contain the station welds (``generate_equality_xml_str()``), and the cached IDs must be updated after compiling the
     model (``update_cached_mujoco_data()``, after ``update_cached_mujoco_data()`` of the MagBots).
 
-    :param stations: the stations in which the MagBots can be parked
+    :param stations: the docking stations in which the MagBots can be parked
     :param magbots: the MagBots (dynamic mover coupling)
     :param switch_tol: the maximum distance between a rail mount and the nominal mover position of its connection in a station
         (put-back), or between a mover and a parked rail mount (pick-up), at which the rail mount is switched [m], defaults to 0.001
@@ -38,7 +39,7 @@ class StationHandover:
 
     def __init__(
         self,
-        stations: Sequence[Station],
+        stations: Sequence[DockingStation],
         magbots: CouplableMagBots,
         switch_tol: float = 0.001,
         impedance_controllers: Sequence[MoverImpedanceController] | None = None,
@@ -74,7 +75,8 @@ class StationHandover:
         return self.connection_station_indices != NO_INDEX
 
     def station_weld_name(self, idx_station: int, idx_c: int, idx_magbot: int) -> str:
-        """Return the name of the weld between the rail mount of a connection and a station (see ``Station.generate_equality_xml_str()``).
+        """Return the name of the weld between the rail mount of a connection and a station
+        (see ``DockingStation.generate_equality_xml_str()``).
 
         :param idx_station: the index of the station
         :param idx_c: the index of the connection
@@ -201,8 +203,8 @@ class StationHandover:
         self.reset_handover_detection()
 
     def pick_up(self, data: MjData, idx_mover: int, idx_magbot: int, idx_c: int) -> None:
-        """Pick up a parked rail mount, i.e. weld the rail mount to the mover instead of the station and switch the rotation control of
-        the mover. The mover should be located at the rail mount with the docking yaw (see ``CouplableMagBots.attach_mover()``).
+        """Perform the pick-up handover for one parked rail mount: weld it to the mover instead of the station and switch the mover's
+        rotation control. The mover should be docked at the rail mount with the docking yaw (see ``CouplableMagBots.attach_mover()``).
 
         :param data: mjData of the MuJoCo environment
         :param idx_mover: the index of the mover (must not be attached)
@@ -217,8 +219,8 @@ class StationHandover:
         self._set_mover_rotation_control(data=data, idx_mover=idx_mover, attached=True)
 
     def put_back(self, model: MjModel, data: MjData, idx_magbot: int, idx_c: int, idx_station: int) -> int:
-        """Put back a carried rail mount, i.e. weld the rail mount to the station (in its current pose) instead of the mover and switch
-        the rotation control of the mover.
+        """Perform the put-back handover for one carried rail mount: weld it to the station in its current pose instead of the mover
+        and switch the mover's rotation control. The mover can then undock from the parked rail mount.
 
         :param model: mjModel of the MuJoCo environment
         :param data: mjData of the MuJoCo environment
@@ -241,8 +243,8 @@ class StationHandover:
         self.last_mover_pos_d = None
 
     def update(self, model: MjModel, data: MjData, mover_pos_d: np.ndarray) -> None:
-        """Switch the rail mounts between the movers and the stations based on the mover set positions and the real rail mount positions.
-        The switch happens on the first call in which a mover leaves (i.e. the distance increases), so that the rail mount does not jump.
+        """Perform handovers between movers and stations based on the mover set positions and the real rail mount positions.
+        The handover happens on the first call in which a mover leaves (i.e. the distance increases), so that the rail mount does not jump.
         This method must be called before each MuJoCo integrator step.
 
         - pick-up: a free mover (not attached to any connection) leaves a parked rail mount, i.e. the last mover set position is within
@@ -250,7 +252,7 @@ class StationHandover:
           station. Additionally, the adapter of the mover must point in the direction of the rail mount, i.e. the mover yaw must be within
           +/-90 deg of the docking yaw (see ``CouplableMagBots.get_docking_mover_yaw()``). Then, the rail mount is welded to the mover,
           i.e. any mover can pick up any rail mount. Smaller yaw errors are not checked, since such a mover collides with the station
-          collision proxies (see ``StationCollisionProxies``) when entering the station. A mover rotated by pi collides with the end cap
+          collision proxies (see ``DockingCollisionProxies``) when entering the station. A mover rotated by pi collides with the end cap
           of its rail rod when entering from the entry side. From the round side of the rail mount, however, it fits through the jaws,
           i.e. it is not attached and its rail rod hits the jaws when it leaves the station.
         - put-back: the rail mount carried by a mover is within ``switch_tol`` of the nominal position of its connection in a station
