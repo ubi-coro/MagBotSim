@@ -141,6 +141,7 @@ class CouplableMagBots:
         # [idx_magbot, idx_c]: index of the mover attached to connection idx_c of MagBot idx_magbot (NO_INDEX: no mover attached, see
         # connections_carried)
         self.connection_mover_indices = self.initial_connection_mover_indices.copy()
+        self._connections_attached_at_runtime = np.zeros((num_magbots, self.NUM_CONNECTIONS), dtype=bool)
 
     ###################################################
     # Attachments                                     #
@@ -223,6 +224,7 @@ class CouplableMagBots:
             attachments (after ``mujoco.mj_resetData()``, the welds are already in this state).
         """
         self.connection_mover_indices = self.initial_connection_mover_indices.copy()
+        self._connections_attached_at_runtime[:] = False
         if data is not None:
             data.eq_active[self.eq_ids_mover_weld[self.adapter_mover_indices]] = 0
             indices_magbot, indices_c, indices_mover = self.get_carried_connections()
@@ -236,6 +238,7 @@ class CouplableMagBots:
         :param idx_magbot: the index of the MagBot
         :param idx_c: the index of the connection
         """
+        self._connections_attached_at_runtime[idx_magbot, idx_c] = True
         self._connection_newly_attached[idx_magbot, idx_c] = True
         self.integral_term[self.connection_mover_indices[idx_magbot, idx_c]] = 0.0
 
@@ -245,6 +248,7 @@ class CouplableMagBots:
         :param idx_magbot: the index of the MagBot
         :param idx_c: the index of the connection
         """
+        self._connections_attached_at_runtime[idx_magbot, idx_c] = False
 
     def _on_mover_coupling_reset(self) -> None:
         """Hook that is called after the attachments are reset: resets the state of the coupling between the mover rotations and the
@@ -259,6 +263,8 @@ class CouplableMagBots:
     def reset_yaw_extractor(self) -> None:
         """Reset the state of the coupling between the mover rotations and the MagBot (continuous mover yaws, kinematic connection
         yaws, integral terms). The state is initialized again in the next control cycle. Subclasses reset their own state in addition.
+        Connections attached through ``attach_mover()`` realign their desired yaws, while static initial attachments keep their
+        desired yaws as specified, including full turns.
         """
         self.mover_yaw_extractor = ContinuousYawExtractor(num_samples=self.num_movers)
         # continuous kinematic connection yaws (initialized in the first control cycle), [idx_magbot, idx_c]
@@ -267,7 +273,7 @@ class CouplableMagBots:
         # kinematic connection yaw (determined when a mover is attached)
         self.connection_yaw_branches_measured = np.zeros((self.num_magbots, self.NUM_CONNECTIONS))
         self.connection_yaw_branches_desired = np.zeros((self.num_magbots, self.NUM_CONNECTIONS))
-        self._connection_newly_attached = np.zeros((self.num_magbots, self.NUM_CONNECTIONS), dtype=bool)
+        self._connection_newly_attached = self._connections_attached_at_runtime.copy()
         # stored (bounded) integral terms of the PID controllers of the mover c-rotations, [idx_mover]
         self.integral_term = np.zeros((self.num_movers,))
 
@@ -282,7 +288,8 @@ class CouplableMagBots:
     def _init_connection_yaws(self, data: MjData, mover_yaws: np.ndarray, xy_connections: np.ndarray) -> None:
         """Initialize the continuous kinematic connection yaws with the rail mount yaws, chosen within +/-pi of the c-rotation of the
         MagBot, i.e. a MagBot in its default configuration has the kinematic connection yaws of its c-rotation. The continuous yaws of
-        the movers attached at this time are aligned with these yaws by multiples of 2*pi, whereas their set yaws are used as specified.
+        the movers attached at this time are aligned with these yaws by multiples of 2*pi. Static attachments keep their set yaws as
+        specified; explicit calls to ``attach_mover()`` still align their set yaws in ``_update_connection_yaws()``.
 
         :param data: mjData of the MuJoCo environment
         :param mover_yaws: the continuous mover yaws. Shape: (num_movers,)
@@ -297,7 +304,6 @@ class CouplableMagBots:
         measured = mover_yaws[indices_mover] - self.pair_yaw_offsets[indices_mover, indices_c]
         held_yaws = self.connection_yaws[indices_magbot, indices_c]
         self.connection_yaw_branches_measured[indices_magbot, indices_c] = 2 * np.pi * np.round((held_yaws - measured) / (2 * np.pi))
-        self._connection_newly_attached[:] = False
 
     def _update_connection_yaws(
         self, data: MjData, mover_poses_d: np.ndarray, current_mover_qpos: np.ndarray

@@ -296,6 +296,41 @@ def test_rotation_control_switching(scene) -> None:
     assert np.allclose(data.ctrl[magbots.mover_actuator_ids], 0.0)
 
 
+@pytest.mark.parametrize(
+    'reset_method', [None, 'reset_yaw_extractor', 'update_cached_mujoco_data'], ids=['first_control', 'yaw_reset', 'cache_refresh']
+)
+def test_attachment_yaw_alignment_after_initialization_or_reset(scene, reset_method: str | None) -> None:
+    """Keep matching docking targets torque-free on the first control cycle and after either yaw reset path."""
+    magbots, _, model, data = scene
+    yaw_joint = 'gripper_yaw_0' if isinstance(magbots, GripperMagBotsAPM4330) else 'platform_yaw_0'
+    # A positive heading wraps the docking yaw of the connection with a pi offset to a negative angle.
+    data.qpos[model.joint(yaw_joint).qposadr[0]] = 0.1
+    mujoco.mj_forward(model, data)
+
+    yaws_d = np.zeros(magbots.num_movers)
+    for idx_c, idx_mover in ASSIGNMENTS[type(magbots)].items():
+        yaws_d[idx_mover] = _dock(magbots, model, data, idx_mover=idx_mover, idx_c=idx_c)
+        magbots.attach_mover(data=data, idx_mover=idx_mover, idx_magbot=0, idx_c=idx_c)
+
+    if reset_method is not None:
+        _control_magbot(magbots, model, data, yaws_d)
+        np.testing.assert_allclose(data.ctrl[magbots.mover_actuator_ids], 0.0, atol=1e-9)
+        qpos, welds = data.qpos.copy(), data.eq_active.copy()
+        attachments = magbots.connection_mover_indices.copy()
+        if reset_method == 'reset_yaw_extractor':
+            magbots.reset_yaw_extractor()
+        else:
+            magbots.update_cached_mujoco_data(model)
+        np.testing.assert_array_equal(data.qpos, qpos)
+        np.testing.assert_array_equal(data.eq_active, welds)
+        np.testing.assert_array_equal(magbots.connection_mover_indices, attachments)
+
+    # The movers are already at their targets; initialization and subsequent cycles must produce zero yaw torque.
+    for _ in range(2):
+        _control_magbot(magbots, model, data, yaws_d)
+        np.testing.assert_allclose(data.ctrl[magbots.mover_actuator_ids], 0.0, atol=1e-9)
+
+
 def test_attach_after_full_turn(scene) -> None:
     """A mover that rotated by a full turn while it was free is attached without spinning and without moving the MagBot, also if its set
     yaw is shifted by 2*pi: the continuous mover yaw and the set yaw are aligned with the held kinematic connection yaw.
