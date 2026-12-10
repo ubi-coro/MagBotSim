@@ -57,6 +57,7 @@ qposadr
 quaternion
 quaternions
 qvel
+reconfigurability
 reconfigurable
 renderer
 renderers

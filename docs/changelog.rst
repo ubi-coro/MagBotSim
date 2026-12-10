@@ -56,7 +56,7 @@ General
 11. 6D-Platform MagBot: Standardize platform connection order to A=0 and B=1
 12. Added docking stations for MagBot pick-up and put-back (``GripperMagBotDockingStation``, ``SixDPlatformMagBotDockingStation``),
     handover between stations and movers via ``DockingHandover``, and optional collision proxies via ``station_proxies``.
-    See :ref:`docking_stations_api_reference`.
+    See :ref:`reconfigurability_api_reference`.
 
 Bug Fixes
 ^^^^^^^^^

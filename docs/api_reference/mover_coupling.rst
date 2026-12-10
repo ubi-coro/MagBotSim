@@ -7,7 +7,7 @@ Movers carry and move a MagBot by attaching to its rail mounts, called connectio
 
 * **Static mode:** Specify the mover for each connection when creating the MagBot.
 * **Dynamic mode:** Attach and detach movers during the simulation, for example to pick up a MagBot from a docking station and put it
-  back later (see :ref:`docking_stations_api_reference`).
+  back later (see :ref:`reconfigurability_api_reference`).
 
 All MagBot classes use the coupling API below.
 
