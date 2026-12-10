@@ -35,21 +35,6 @@ class GripperMagBotsAPM4330Params:
     f_d_max: float = 0.017
 
 
-def _m2_offset_from_m0m1_dist(m0m1_dist: float, magbot_params: GripperMagBotsAPM4330Params) -> float:
-    """Calculate the distance between the mover attached to connection 2 and the line through the movers attached to connection 0 and 1
-    for a given distance between the movers attached to connection 0 and 1, i.e. the m2 offset that results from the kinematics of the
-    Gripper MagBot (platform height as in ``moverSetPose2GripperSetPose()``, mover 2 distance as in ``gripperSetPose2MoverSetPose()``
-    without single-track mode).
-
-    :param m0m1_dist: the distance between the movers attached to connection 0 and 1 [m]
-    :param magbot_params: the parameters of the Gripper MagBot
-    :return: the distance between the mover attached to connection 2 and the line through the movers attached to connection 0 and 1 [m]
-    """
-    p = magbot_params
-    z_p = p.z_b01 + p.z_t01 + np.sqrt(p.k_01**2 - (0.5 * m0m1_dist - p.x_b01 - p.x_t01) ** 2)
-    return float(p.x_t2 + p.x_b2 + np.sqrt(p.k_2**2 - (z_p - p.z_t2 - p.z_b2) ** 2))
-
-
 class GripperMagBotsAPM4330(CouplableMagBots):
     """Base class for Gripper MagBots. This class can handle multiple Gripper MagBots, allowing calculations to be vectorized.
 
@@ -73,6 +58,21 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         the rail mount meshes are visual-only and each rail mount gets a collision proxy (see ``DockingCollisionProxiesAPM4330``), required
         to park the MagBot in stations. If None, the rail mount meshes collide as usual.
     """
+
+    @staticmethod
+    def _m2_offset_from_m0m1_dist(m0m1_dist: float, magbot_params: GripperMagBotsAPM4330Params) -> float:
+        """Calculate the distance between the mover attached to connection 2 and the line through the movers attached to connection 0
+        and 1 for a given distance between the movers attached to connection 0 and 1, i.e. the m2 offset that results from the kinematics
+        of the Gripper MagBot (platform height as in ``moverSetPose2GripperSetPose()``, mover 2 distance as in
+        ``gripperSetPose2MoverSetPose()`` without single-track mode).
+
+        :param m0m1_dist: the distance between the movers attached to connection 0 and 1 [m]
+        :param magbot_params: the parameters of the Gripper MagBot
+        :return: the distance between the mover attached to connection 2 and the line through the movers attached to connection 0 and 1 [m]
+        """
+        p = magbot_params
+        z_p = p.z_b01 + p.z_t01 + np.sqrt(p.k_01**2 - (0.5 * m0m1_dist - p.x_b01 - p.x_t01) ** 2)
+        return float(p.x_t2 + p.x_b2 + np.sqrt(p.k_2**2 - (z_p - p.z_t2 - p.z_b2) ** 2))
 
     # default configuration in which the MagBot XML is generated: distance between the rail mounts of connection 0 and 1 (= mover
     # distance), and distance between the rail mount of connection 2 and the line through the rail mounts of connection 0 and 1 (approx.
