@@ -75,10 +75,14 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
         # reload model to add MagBots and actuators
         self.reload_model(mover_start_xy_pos=self.initial_mover_start_xy_pos)
 
-    def _custom_xml_string_callback(self, custom_model_xml_strings: dict[str, str] | None = None) -> dict[str, str]:
+    def _custom_xml_string_callback(
+        self, custom_model_xml_strings: dict[str, str] | None = None, mover_start_xy_pos: np.ndarray | None = None
+    ) -> dict[str, str]:
         """Add the MagBots and actuators for the movers to the MuJoCo model by modifying the ``custom_model_xml_strings``-dict.
 
         :param custom_model_xml_strings: the current ``custom_model_xml_strings``-dict which is modified by this callback, defaults to None
+        :param mover_start_xy_pos: desired mover starting positions in the new model [m], shape (num_movers, 2). Required when
+            rebuilding the model with MagBots; defaults to None for the initial base-model construction without MagBots.
         :return: the modified ``custom_model_xml_strings``-dict
         """
         if custom_model_xml_strings is None:
@@ -86,7 +90,8 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
             custom_model_xml_strings.update({'custom_mover_body_xml_str_list': [None] * self.num_movers})
 
         if hasattr(self, 'mover_joint_names'):
-            mover_qpos = self.get_mover_qpos(mover_names=self.mover_names, add_noise=False)
+            assert mover_start_xy_pos is not None, 'new mover positions are required when rebuilding the MagBots'
+            mover_positions = np.column_stack((mover_start_xy_pos, np.full(self.num_movers, self.initial_mover_zpos)))
             # generate custom model XML strings for the two MagBots
             self.magbots = SixDPlatformMagBotsAPM4330(
                 num_magbots=self.num_magbots,
@@ -96,7 +101,7 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
                 cycle_time=self.cycle_time,
             )
             custom_model_xml_strings = self.magbots.generate_magbot_xml_strings(
-                initial_pos_xyz_mover_b=mover_qpos[self.indices_mover_b, :3], custom_model_xml_strings=custom_model_xml_strings
+                initial_pos_xyz_mover_b=mover_positions[self.indices_mover_b], custom_model_xml_strings=custom_model_xml_strings
             )
 
             # add actuators
@@ -125,7 +130,9 @@ class SixDPlatformMagBotExampleEnv(BasicMagBotEnv):
             mover_start_xy_pos[self.indices_mover_b] - mover_start_xy_pos[self.indices_mover_a], [self.initial_mover_x_dist, 0.0]
         )
         # generate a new model XML string
-        custom_model_xml_strings = self._custom_xml_string_callback(custom_model_xml_strings=self.custom_model_xml_strings_before_cb)
+        custom_model_xml_strings = self._custom_xml_string_callback(
+            custom_model_xml_strings=self.custom_model_xml_strings_before_cb, mover_start_xy_pos=mover_start_xy_pos
+        )
         model_xml_str = self.generate_model_xml_string(
             mover_start_xy_pos=mover_start_xy_pos, mover_goal_xy_pos=None, custom_xml_strings=custom_model_xml_strings
         )

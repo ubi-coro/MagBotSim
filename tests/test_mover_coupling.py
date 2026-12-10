@@ -483,6 +483,51 @@ def headless_example_envs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures('headless_example_envs')
 @pytest.mark.parametrize('example', ['gripper', 'gripper_application', 'platform', 'platform_application'])
+def test_examples_reload_magbots_at_requested_positions(example) -> None:
+    from magbotsim.envs_without_rl_api.magbots.gripper_example_env import GripperMagBotExampleEnv
+    from magbotsim.envs_without_rl_api.magbots.gripper_application_example import GripperMagBotApplicationExampleEnv
+    from magbotsim.envs_without_rl_api.magbots.sixD_platform_example_env import SixDPlatformMagBotExampleEnv
+    from magbotsim.envs_without_rl_api.magbots.sixD_platform_application_example_env import SixDPlatformMagBotApplicationExampleEnv
+
+    cls = {
+        'gripper': GripperMagBotExampleEnv,
+        'gripper_application': GripperMagBotApplicationExampleEnv,
+        'platform': SixDPlatformMagBotExampleEnv,
+        'platform_application': SixDPlatformMagBotApplicationExampleEnv,
+    }[example]
+    env = cls()
+    try:
+        magbots = env.magbots if hasattr(env, 'magbots') else env.magbot
+        initial_rail_positions = env.data.xpos[magbots.rail_mount_body_ids].copy()
+        assignments = magbots.initial_connection_mover_indices.copy()
+        initial_positions = env.initial_mover_start_xy_pos.copy()
+        translated_positions = initial_positions.copy()
+        for idx_magbot, movers in enumerate(assignments):
+            translated_positions[movers] += [0.02 * (idx_magbot + 1), 0.03 * (idx_magbot + 1)]
+
+        for positions in (translated_positions, initial_positions):
+            # Old mover poses must not determine the new MagBot placement, including its height.
+            for joint_name in env.mover_joint_names:
+                adr = env.model.joint(joint_name).qposadr[0]
+                env.data.qpos[adr : adr + 3] += [0.01, -0.015, 0.002]
+            mujoco.mj_forward(env.model, env.data)
+            env.reload_model(positions)
+            magbots = env.magbots if hasattr(env, 'magbots') else env.magbot
+            mover_qpos = env.get_mover_qpos(mover_names=env.mover_names, add_noise=False)
+            np.testing.assert_allclose(mover_qpos[:, :2], positions, rtol=0.0, atol=1e-9)
+            np.testing.assert_allclose(mover_qpos[:, 2], env.initial_mover_zpos, rtol=0.0, atol=1e-9)
+            # Preserve the nominal rail geometry, including the examples' rounded mover spacing.
+            expected_rail_positions = initial_rail_positions.copy()
+            expected_rail_positions[:, :, :2] += (positions - initial_positions)[assignments]
+            np.testing.assert_allclose(
+                env.data.xpos[magbots.rail_mount_body_ids], expected_rail_positions, rtol=0.0, atol=1e-9
+            )
+    finally:
+        env.close()
+
+
+@pytest.mark.usefixtures('headless_example_envs')
+@pytest.mark.parametrize('example', ['gripper', 'gripper_application', 'platform', 'platform_application'])
 def test_examples_preserve_impedance_yaw_actuators_after_reload(example) -> None:
     from magbotsim.envs_without_rl_api.magbots.gripper_example_env import GripperMagBotExampleEnv
     from magbotsim.envs_without_rl_api.magbots.gripper_application_example import GripperMagBotApplicationExampleEnv
