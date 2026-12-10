@@ -7,7 +7,7 @@ import mujoco
 from mujoco import MjModel, MjData
 from gymnasium import logger
 from magbotsim.utils import rotations_utils, mujoco_utils
-from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxies
+from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxiesAPM4330
 from magbotsim.magbots.mover_coupling import CouplableMagBots
 from magbotsim.utils.rotations_utils import ContinuousYawExtractor
 
@@ -24,15 +24,16 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
     :param cycle_time: the cycle time used in the BasicMagBotEnv (usually 1ms), defaults to 0.001
     :param station_proxies: the hidden collision proxies for docking and handover at docking stations, defaults to None. If specified,
         the rail mount and mover adapter meshes are visual-only, each rail mount gets a collision proxy and each mover adapter a rail
-        rod (see ``DockingCollisionProxies``), which is required to park the MagBot in stations. If None, the meshes collide as usual.
+        rod (see ``DockingCollisionProxiesAPM4330``), which is required to park the MagBot in stations. If None, the meshes collide
+        as usual.
 
     The rail mounts are numbered as connections: connection 0 (``rail_mount_0``) is attached to the mover that controls the alpha-rotation
     (mover a), connection 1 (``rail_mount_1``) to the mover that controls the beta-rotation (mover b). The movers are coupled with the
     connections as described in ``CouplableMagBots``: either the movers attached to the connections are specified (static mode:
     ``indices_mover_a`` and ``indices_mover_b``) or not (dynamic mode), in which case the movers are attached to and detached from the
     connections at runtime (``attach_mover()``, ``detach_mover()``). The body frames of both rail mounts
-    follow the convention of ``DockingCollisionProxies``: the x-axis is the axis along which an empty mover enters or leaves the rail mount
-    and the flat side of the rail mount is located at -x.
+    follow the convention of ``DockingCollisionProxiesAPM4330``: the x-axis is the axis along which an empty mover enters or leaves
+    the rail mount and the flat side of the rail mount is located at -x.
     """
 
     # distance between the two rail mounts (= mover distance) in the default configuration in which the MagBot XML is generated
@@ -57,7 +58,7 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         indices_mover_a: np.ndarray | None = None,
         indices_mover_b: np.ndarray | None = None,
         cycle_time: float = 0.001,
-        station_proxies: DockingCollisionProxies | None = None,
+        station_proxies: DockingCollisionProxiesAPM4330 | None = None,
     ) -> None:
         self.num_magbots = num_magbots
         self.station_proxies = station_proxies

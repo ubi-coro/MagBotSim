@@ -5,7 +5,7 @@ import numpy as np
 from mujoco import MjData, MjModel
 
 from magbotsim.magbots.mover_coupling import NO_INDEX, CouplableMagBots, wrap_angle
-from magbotsim.reconfigurability.docking_station import DockingStation
+from magbotsim.reconfigurability.docking_station import DockingStationAPM4330
 from magbotsim.utils.impedance_control import MoverImpedanceController
 
 
@@ -39,7 +39,7 @@ class DockingHandover:
 
     def __init__(
         self,
-        stations: Sequence[DockingStation],
+        stations: Sequence[DockingStationAPM4330],
         magbots: CouplableMagBots,
         switch_tol: float = 0.001,
         impedance_controllers: Sequence[MoverImpedanceController] | None = None,
@@ -76,7 +76,7 @@ class DockingHandover:
 
     def station_weld_name(self, idx_station: int, idx_c: int, idx_magbot: int) -> str:
         """Return the name of the weld between the rail mount of a connection and a station
-        (see ``DockingStation.generate_equality_xml_str()``).
+        (see ``DockingStationAPM4330.generate_equality_xml_str()``).
 
         :param idx_station: the index of the station
         :param idx_c: the index of the connection
@@ -260,9 +260,9 @@ class DockingHandover:
           station. Additionally, the adapter of the mover must point in the direction of the rail mount, i.e. the mover yaw must be within
           +/-90 deg of the docking yaw (see ``CouplableMagBots.get_docking_mover_yaw()``). Then, the rail mount is welded to the mover,
           i.e. any mover can pick up any rail mount. Smaller yaw errors are not checked, since such a mover collides with the station
-          collision proxies (see ``DockingCollisionProxies``) when entering the station. A mover rotated by pi collides with the end cap
-          of its rail rod when entering from the entry side. From the round side of the rail mount, however, it fits through the jaws,
-          i.e. it is not attached and its rail rod hits the jaws when it leaves the station.
+          collision proxies (see ``DockingCollisionProxiesAPM4330``) when entering the station. A mover rotated by pi collides with the
+          end cap of its rail rod when entering from the entry side. From the round side of the rail mount, however, it fits through
+          the jaws, i.e. it is not attached and its rail rod hits the jaws when it leaves the station.
         - put-back: the rail mount carried by a mover is within ``switch_tol`` of the nominal position of its connection in a station
           and the mover set position moves away from it. If the mover leaves along the entry axis of the station, the rail mount is
           welded to this station and the mover is free again.

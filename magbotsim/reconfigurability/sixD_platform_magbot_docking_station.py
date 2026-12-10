@@ -1,19 +1,19 @@
 import numpy as np
 
 from magbotsim.magbots.sixD_platform import SixDPlatformMagBotsAPM4330
-from magbotsim.reconfigurability.docking_station import DockingStation
+from magbotsim.reconfigurability.docking_station import DockingStationAPM4330
 
 
-class SixDPlatformMagBotDockingStation(DockingStation):
+class SixDPlatformMagBotAPM4330DockingStation(DockingStationAPM4330):
     """A docking station for a 6D-Platform MagBot, allowing its movers to put it back, undock and leave, then dock again for pick-up.
-    The station consists of two station parts (the same parts as the m0 and m1 parts of the ``GripperMagBotDockingStation``), mounted
+    The station consists of two station parts (the same parts as the m0 and m1 parts of the ``GripperMagBotAPM4330DockingStation``), mounted
     directly to the extrusion. Their distance corresponds to the default distance between the rail mounts of the MagBot
     (``SixDPlatformMagBotsAPM4330.DEFAULT_MOVER_DIST``), i.e. the MagBot can be generated directly in the station.
 
     The anchor of the station (origin of the station body frame) is the middle point on the extrusion between both station parts, i.e.
-    it corresponds to the m2 mount of the ``GripperMagBotDockingStation``. Thus, a ``SixDPlatformMagBotDockingStation`` and a
-    ``GripperMagBotDockingStation`` with the same pose occupy the same place on the extrusion. See ``DockingStation`` for the entry and
-    take-out axes and the collision proxies.
+    it corresponds to the m2 mount of the ``GripperMagBotAPM4330DockingStation``. Thus, a ``SixDPlatformMagBotAPM4330DockingStation`` and a
+    ``GripperMagBotAPM4330DockingStation`` with the same pose occupy the same place on the extrusion. See ``DockingStationAPM4330`` for the
+    entry and take-out axes and the collision proxies.
 
     The mover attached to connection 0 (rail mount 0, mover a) is located at -y of the station body frame, the mover attached to
     connection 1 (rail mount 1, mover b) at +y. Thus, the platform c-rotation (direction from mover a to mover b) is equal to the
@@ -30,8 +30,8 @@ class SixDPlatformMagBotDockingStation(DockingStation):
     # mover positions at which the MagBot is located in the station relative to the anchor (station body frame)
     MOVER_REL_XY_POS = np.array(
         [
-            [DockingStation.MOVER_C0C1_REL_X_POS, -0.5 * MAGBOT_MOVER_DIST],  # connection 0 (mover a)
-            [DockingStation.MOVER_C0C1_REL_X_POS, 0.5 * MAGBOT_MOVER_DIST],  # connection 1 (mover b)
+            [DockingStationAPM4330.MOVER_C0C1_REL_X_POS, -0.5 * MAGBOT_MOVER_DIST],  # connection 0 (mover a)
+            [DockingStationAPM4330.MOVER_C0C1_REL_X_POS, 0.5 * MAGBOT_MOVER_DIST],  # connection 1 (mover b)
         ]
     )  # [m]
     # the flat sides of both rail mounts point outwards, i.e. the mover attached to connection 0 enters from -y, connection 1 from +y

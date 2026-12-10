@@ -6,10 +6,10 @@ from magbotsim.basic_magbot_env import BasicMagBotEnv
 from magbotsim.magbots.mover_coupling import CouplableMagBots
 from magbotsim.magbots.sixD_platform import SixDPlatformMagBotsAPM4330
 from magbotsim.magbots.gripper import GripperMagBotsAPM4330, GripperMagBotsAPM4330Params
-from magbotsim.reconfigurability.docking_station import DockingStation
-from magbotsim.reconfigurability.gripper_magbot_docking_station import GripperMagBotDockingStation
-from magbotsim.reconfigurability.sixD_platform_magbot_docking_station import SixDPlatformMagBotDockingStation
-from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxies
+from magbotsim.reconfigurability.docking_station import DockingStationAPM4330
+from magbotsim.reconfigurability.gripper_magbot_docking_station import GripperMagBotAPM4330DockingStation
+from magbotsim.reconfigurability.sixD_platform_magbot_docking_station import SixDPlatformMagBotAPM4330DockingStation
+from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxiesAPM4330
 from magbotsim.reconfigurability.docking_handover import DockingHandover
 from magbotsim.rl_envs.basic_multi_agent_env import BasicMagBotMultiAgentEnv
 from magbotsim.rl_envs.basic_single_agent_env import BasicMagBotSingleAgentEnv
@@ -22,16 +22,16 @@ __all__ = [
     'BasicMagBotMultiAgentEnv',
     'BasicMagBotSingleAgentEnv',
     'CouplableMagBots',
-    'DockingCollisionProxies',
+    'DockingCollisionProxiesAPM4330',
     'DockingHandover',
-    'DockingStation',
-    'GripperMagBotDockingStation',
+    'DockingStationAPM4330',
+    'GripperMagBotAPM4330DockingStation',
     'GripperMagBotsAPM4330',
     'GripperMagBotsAPM4330Params',
     'Matplotlib2DViewer',
     'MoverImpedanceController',
     'MujocoViewerCollection',
-    'SixDPlatformMagBotDockingStation',
+    'SixDPlatformMagBotAPM4330DockingStation',
     'SixDPlatformMagBotsAPM4330',
 ]
 

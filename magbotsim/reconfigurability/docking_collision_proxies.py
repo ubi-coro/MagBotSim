@@ -1,7 +1,7 @@
 import numpy as np
 
 
-class DockingCollisionProxies:
+class DockingCollisionProxiesAPM4330:
     """Hidden collision proxies for docking stations, modeling the interface between MagBot rail mounts, mover adapters and station
     pins during docking, undocking, pick-up and put-back.
 

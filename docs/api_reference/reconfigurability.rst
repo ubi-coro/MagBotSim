@@ -16,16 +16,16 @@ Class responsibilities
 
    * - Class
      - Responsibility
-   * - ``DockingStation``
+   * - ``DockingStationAPM4330``
      - Base class for station geometry. Stores the station's position and orientation, computes nominal mover poses with
        ``get_mover_poses()``, and generates station body and weld XML. Subclasses supply the layout and meshes for a specific MagBot.
-   * - ``GripperMagBotDockingStation``
+   * - ``GripperMagBotAPM4330DockingStation``
      - Concrete station for the three rail mounts of a Gripper MagBot in its default configuration. Defines the three station parts,
        their mounting geometry, and the entry side and mover pose for each connection.
-   * - ``SixDPlatformMagBotDockingStation``
+   * - ``SixDPlatformMagBotAPM4330DockingStation``
      - Concrete station for the two rail mounts of a 6D-Platform MagBot in its default configuration. Defines two station parts at the
        platform's default rail mount spacing, together with the entry sides and mover poses.
-   * - ``DockingCollisionProxies``
+   * - ``DockingCollisionProxiesAPM4330``
      - Generates hidden collision geometry for mover adapter rails, rail mounts and station pins. The geometry models the channels,
        holes and stops that guide docking and removal. Its ``tol`` parameter sets the mechanical clearance.
    * - ``DockingHandover``
@@ -34,11 +34,11 @@ Class responsibilities
        supplied, it also switches responsibility for mover rotation control.
 
 Create an instance of the concrete station class for each station in the environment. The station meshes provide the visual model;
-``DockingCollisionProxies`` supplies the contact geometry. Pass the same proxy configuration to the MagBots through
+``DockingCollisionProxiesAPM4330`` supplies the contact geometry. Pass the same proxy configuration to the MagBots through
 ``station_proxies`` and to the station's ``generate_body_xml_str()`` through ``proxies`` so that both sides of the interface match.
 
 ``DockingHandover`` manages the attachment state during the simulation. Its ``switch_tol`` is the distance threshold for automatic
-handover detection, separate from the mechanical clearance ``DockingCollisionProxies.tol``. The environment supplies the mover
+handover detection, separate from the mechanical clearance ``DockingCollisionProxiesAPM4330.tol``. The environment supplies the mover
 motion commands; the handover class switches attachments as those commands are executed.
 
 Movement and attachment terms
@@ -57,21 +57,21 @@ The following terms distinguish the mechanical movement from the simulated conne
 Class reference
 ---------------
 
-.. autoclass:: magbotsim.reconfigurability.docking_station.DockingStation
+.. autoclass:: magbotsim.reconfigurability.docking_station.DockingStationAPM4330
   :members:
   :no-index:
 
-.. autoclass:: magbotsim.reconfigurability.gripper_magbot_docking_station.GripperMagBotDockingStation
-  :members:
-  :no-index:
-  :show-inheritance:
-
-.. autoclass:: magbotsim.reconfigurability.sixD_platform_magbot_docking_station.SixDPlatformMagBotDockingStation
+.. autoclass:: magbotsim.reconfigurability.gripper_magbot_docking_station.GripperMagBotAPM4330DockingStation
   :members:
   :no-index:
   :show-inheritance:
 
-.. autoclass:: magbotsim.reconfigurability.docking_collision_proxies.DockingCollisionProxies
+.. autoclass:: magbotsim.reconfigurability.sixD_platform_magbot_docking_station.SixDPlatformMagBotAPM4330DockingStation
+  :members:
+  :no-index:
+  :show-inheritance:
+
+.. autoclass:: magbotsim.reconfigurability.docking_collision_proxies.DockingCollisionProxiesAPM4330
   :members:
   :no-index:
 

@@ -1,9 +1,9 @@
 import numpy as np
 
-from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxies
+from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisionProxiesAPM4330
 
 
-class DockingStation:
+class DockingStationAPM4330:
     """Base class of a docking station in which a MagBot can be parked while its movers undock and leave, then dock again for pick-up.
     A station consists of several station parts with a fixed relative position to each other. Each connection (rail mount) of the
     MagBot is held by the pins of one station part. The station is anchored at a reference point (origin of the station body frame),
@@ -14,8 +14,8 @@ class DockingStation:
     station). Pick-up and put-back move the MagBot along the x-axis of the station body frame (rail mounts welded to the movers).
     The handover switches each rail mount's weld between the station and a mover (see ``DockingHandover``).
 
-    The station meshes are visual-only. If a ``DockingCollisionProxies`` instance is specified in ``generate_body_xml_str()``, the
-    station gets hidden pins as collision proxies, which hold the parked rail mounts (see ``DockingCollisionProxies``).
+    The station meshes are visual-only. If a ``DockingCollisionProxiesAPM4330`` instance is specified in ``generate_body_xml_str()``, the
+    station gets hidden pins as collision proxies, which hold the parked rail mounts (see ``DockingCollisionProxiesAPM4330``).
 
     Subclasses define the mover positions in the station (``MOVER_REL_XY_POS``), the entry sides (``MOVER_ENTRY_SIGNS``), the mesh
     assets (``MESH_ASSETS``) and the station part geoms (``_mesh_geoms_xml_str()``).
@@ -127,7 +127,7 @@ class DockingStation:
         """
         raise NotImplementedError
 
-    def generate_body_xml_str(self, proxies: DockingCollisionProxies | None = None, rail_mount_z: float | None = None) -> str:
+    def generate_body_xml_str(self, proxies: DockingCollisionProxiesAPM4330 | None = None, rail_mount_z: float | None = None) -> str:
         """Generate the XML string for the station body.
 
         :param proxies: the hidden collision proxies for docking and handover, defaults to None. If specified, the station pins are

@@ -1,15 +1,15 @@
 import numpy as np
 
 from magbotsim.magbots.gripper import GripperMagBotsAPM4330
-from magbotsim.reconfigurability.docking_station import DockingStation
+from magbotsim.reconfigurability.docking_station import DockingStationAPM4330
 
 
-class GripperMagBotDockingStation(DockingStation):
+class GripperMagBotAPM4330DockingStation(DockingStationAPM4330):
     """A docking station for a Gripper MagBot, allowing its movers to put it back, undock and leave, then dock again for pick-up.
     The station consists of the m0, m1 and m2 station parts and the m2 mount. The parts have a fixed relative position to each other.
     The station m2 mount is used as the anchor, i.e. it is located at the origin of the station body frame. The station fits the default
-    configuration of the MagBot, i.e. the MagBot can be generated directly in the station (see ``DockingStation`` for the entry and take-out
-    axes and the collision proxies).
+    configuration of the MagBot, i.e. the MagBot can be generated directly in the station (see ``DockingStationAPM4330`` for the
+    entry and take-out axes and the collision proxies).
 
     :param pos: the (x, y, z) position of the m2 mount in the world frame [m]
     :param yaw: the rotation of the whole station about the world z-axis [rad], defaults to 0.0
@@ -21,7 +21,7 @@ class GripperMagBotDockingStation(DockingStation):
     # Gripper MagBot, so that the mover poses in the station are exactly reachable (see get_mover_poses)
     MAGBOT_M2_OFFSET = GripperMagBotsAPM4330.DEFAULT_M2_OFFSET
     # [m] x-pos of the movers attached to connection 0 and 1 relative to the m2 mount
-    MOVER_C0C1_REL_X_POS = DockingStation.MOVER_C0C1_REL_X_POS
+    MOVER_C0C1_REL_X_POS = DockingStationAPM4330.MOVER_C0C1_REL_X_POS
 
     # mover positions at which the MagBot is located in the station relative to the m2 mount (station body frame)
     MOVER_REL_XY_POS = np.array(
