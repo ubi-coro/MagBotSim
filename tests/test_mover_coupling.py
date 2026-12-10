@@ -598,6 +598,7 @@ def test_examples_preserve_impedance_yaw_actuators_after_reload(example) -> None
                     magbots.detach_mover(env.data, idx_magbot=idx_magbot, idx_c=idx_c)
                     controller.set_joint_mask(np.ones(6, dtype=bool), data=env.data)
                     env.data.ctrl[:] = 0.125
+                    env.data.ctrl[yaw_id] = 0.0
                     previous_ctrl = env.data.ctrl.copy()
                     controller.update(
                         env.model,

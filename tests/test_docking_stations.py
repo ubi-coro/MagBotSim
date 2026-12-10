@@ -523,7 +523,7 @@ def test_put_back_rejects_invalid_station_index_without_mutating_state(scene, id
         handover.put_back(model=model, data=data, idx_magbot=0, idx_c=0, idx_station=idx_station)
 
 
-def test_park_all_resets_attachments_and_rotation_control(scene) -> None:
+def test_park_all_validates_attachments_and_updates_rotation_control(scene) -> None:
     """Parking requires that the parked rail mounts are not carried, and it frees the rotation control of all detached movers."""
     handover, model, data = scene
     _dock(handover, model, data, idx_mover=0, idx_c=0)
