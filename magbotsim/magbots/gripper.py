@@ -320,11 +320,10 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         :return: the gripper a-, b- and c-rotations and the finger angle, i.e. four numpy arrays of shape (num_magbots,)
         """
         p = self.magbot_params
-        # platform xy-pos
-        xy_p = 0.5 * (xy_c0 + xy_c1)
         # gripper rotations
         a = -0.5 * (np.divide(connection_yaws[:, 0], p.s_m0) - np.divide(connection_yaws[:, 1], p.s_m1))
-        c = self.gripper_c_unwrapper.update_from_angle(np.arctan2(xy_c1[:, 1] - xy_p[:, 1], xy_c1[:, 0] - xy_p[:, 0]))
+        c_raw = self._get_magbot_c_rotations(np.stack((xy_c0, xy_c1), axis=1))
+        c = self.gripper_c_unwrapper.update_from_angle(c_raw)
         b = a - np.divide(connection_yaws[:, 1] - c, p.s_m1)
         # gripper finger
         f = np.divide(connection_yaws[:, 2] - a - c, p.s_m2)
@@ -334,7 +333,8 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         """Return the gripper c-rotations resulting from the positions of the connections, i.e. the direction from the center between
         connections 0 and 1 to connection 1.
 
-        :param xy_connections: the (x,y) positions of the connections. Shape: (num_magbots,3,2)
+        :param xy_connections: the (x,y) positions of connections 0 and 1, optionally including connection 2.
+            Shape: (num_magbots,2,2) or (num_magbots,3,2)
         :return: the gripper c-rotations in (-pi, pi] [rad]. Shape: (num_magbots,)
         """
         xy_c1 = xy_connections[:, 1]
