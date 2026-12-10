@@ -177,7 +177,7 @@ class GripperMagBotApplicationExampleEnv(BasicMagBotEnv):
     def reload_model(self, mover_start_xy_pos: np.ndarray) -> None:
         """Generate a new model XML string with new start positions for movers.
 
-        :param mover_start_xy_pos: None or a numpy array of shape (num_movers,2) containing the (x,y) starting positions of each mover
+        :param mover_start_xy_pos: a numpy array of shape (num_movers,2) containing the (x,y) starting positions of each mover
         """
         assert np.allclose(mover_start_xy_pos[1, :] - mover_start_xy_pos[0, :], self.initial_m0m1_xy_dist)
         assert np.allclose(mover_start_xy_pos[2, :] - mover_start_xy_pos[0, :], self.initial_m0m2_xy_dist)

@@ -104,7 +104,6 @@ class GripperMagBotsAPM4330(CouplableMagBots):
     ) -> None:
         self.num_magbots = num_magbots
         self.station_proxies = station_proxies
-        self.magbots = []
         self.magbot_params = GripperMagBotsAPM4330Params() if magbot_params is None else magbot_params
         if self.magbot_params.s_m0 != self.magbot_params.s_m1:
             raise ValueError('GripperMagBotsAPM4330 requires equal s_m0 and s_m1.')

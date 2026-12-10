@@ -62,7 +62,6 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
     ) -> None:
         self.num_magbots = num_magbots
         self.station_proxies = station_proxies
-        self.magbots = []
 
         # mover coupling (static or dynamic mode), connection order [a, b]
         assert (indices_mover_a is None) == (indices_mover_b is None), 'specify the movers of both connections or of none (dynamic mode)'
