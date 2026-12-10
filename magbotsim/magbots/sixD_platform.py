@@ -7,11 +7,11 @@ import mujoco
 from mujoco import MjModel, MjData
 from gymnasium import logger
 from magbotsim.utils import rotations_utils, mujoco_utils
-from magbotsim.magbots.mover_coupling import MagBotMoverCoupling
+from magbotsim.magbots.mover_coupling import CouplableMagBots
 from magbotsim.utils.rotations_utils import ContinuousYawExtractor
 
 
-class SixDPlatformMagBotsAPM4330(MagBotMoverCoupling):
+class SixDPlatformMagBotsAPM4330(CouplableMagBots):
     """Base class for 6D-Platform MagBots. This class can handle multiple 6D-Platform MagBots, allowing calculations to be vectorized.
 
     :param num_magbots: number of 6D-Platform MagBots
@@ -24,14 +24,14 @@ class SixDPlatformMagBotsAPM4330(MagBotMoverCoupling):
 
     The rail mounts are numbered as connections: connection 0 (``rail_mount_0``) is attached to the mover that controls the beta-rotation
     (mover b), connection 1 (``rail_mount_1``) to the mover that controls the alpha-rotation (mover a). The movers are coupled with the
-    connections as described in ``MagBotMoverCoupling``: either the movers attached to the connections are specified (static mode:
+    connections as described in ``CouplableMagBots``: either the movers attached to the connections are specified (static mode:
     ``indices_mover_a`` and ``indices_mover_b``) or not (dynamic mode), in which case the movers are attached to and detached from the
     connections at runtime (``attach_mover()``, ``detach_mover()``). The body frames of both rail mounts follow the same convention: the
     x-axis is the axis along which an empty mover enters or leaves the rail mount and the flat side of the rail mount is located at -x.
     """
 
     NUM_CONNECTIONS = 2
-    # yaw conventions in connection order [b, a] (see MagBotMoverCoupling): kinematic connection yaw - rail mount yaw (rail mount 0 is
+    # yaw conventions in connection order [b, a] (see CouplableMagBots): kinematic connection yaw - rail mount yaw (rail mount 0 is
     # rotated by pi relative to mover b), the yaws of the rail mount sites, and the connections that are entered from the side of the
     # flipped adapter (connection 1)
     RAIL_MOUNT_YAW_OFFSETS = np.array([np.pi, 0.0])
@@ -176,7 +176,7 @@ class SixDPlatformMagBotsAPM4330(MagBotMoverCoupling):
         and can therefore couple the rotations for multiple MagBots.
 
         The platform a- and b-rotations are derived from the kinematic connection yaws, i.e. the continuous yaws of the attached movers
-        (minus the yaw offset of the mover, see ``MagBotMoverCoupling``). The kinematic yaw of a connection without a mover (e.g. a rail
+        (minus the yaw offset of the mover, see ``CouplableMagBots``). The kinematic yaw of a connection without a mover (e.g. a rail
         mount parked in a station) is held, i.e. a parked platform does not tilt. The c-rotations of the attached movers are controlled by
         a PID controller, whereas the c-rotation actuators of all other movers are set to zero.
 

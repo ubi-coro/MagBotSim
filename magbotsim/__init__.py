@@ -3,7 +3,7 @@ __version__ = '1.4.0a12'
 from gymnasium.envs.registration import register
 
 from magbotsim.basic_magbot_env import BasicMagBotEnv
-from magbotsim.magbots.mover_coupling import MagBotMoverCoupling
+from magbotsim.magbots.mover_coupling import CouplableMagBots
 from magbotsim.magbots.sixD_platform import SixDPlatformMagBotsAPM4330
 from magbotsim.magbots.gripper import GripperMagBotsAPM4330, GripperMagBotsAPM4330Params
 from magbotsim.rl_envs.basic_multi_agent_env import BasicMagBotMultiAgentEnv
@@ -16,9 +16,9 @@ __all__ = [
     'BasicMagBotEnv',
     'BasicMagBotMultiAgentEnv',
     'BasicMagBotSingleAgentEnv',
+    'CouplableMagBots',
     'GripperMagBotsAPM4330',
     'GripperMagBotsAPM4330Params',
-    'MagBotMoverCoupling',
     'Matplotlib2DViewer',
     'MoverImpedanceController',
     'MujocoViewerCollection',

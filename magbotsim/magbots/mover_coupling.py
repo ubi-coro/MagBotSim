@@ -17,7 +17,7 @@ def wrap_angle(angle: np.ndarray | float) -> np.ndarray:
     return np.angle(np.exp(1j * np.asarray(angle, dtype=np.float64)))
 
 
-class MagBotMoverCoupling:
+class CouplableMagBots:
     """Mixin for MagBot classes that implements the coupling between the movers and the connections (rail mounts) of the MagBots.
 
     Each mover that can carry a rail mount has a mover adapter (body ``m_{idx_mover}_rail``), whose rail site

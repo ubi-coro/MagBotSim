@@ -5,7 +5,7 @@ from mujoco import MjModel, MjData
 from scipy.interpolate import CubicSpline
 from magbotsim.utils import rotations_utils, mujoco_utils
 from magbotsim.utils.rotations_utils import ContinuousYawExtractor
-from magbotsim.magbots.mover_coupling import MagBotMoverCoupling
+from magbotsim.magbots.mover_coupling import CouplableMagBots
 
 
 @dataclass(frozen=True)
@@ -34,10 +34,10 @@ class GripperMagBotsAPM4330Params:
     f_d_max: float = 0.017
 
 
-class GripperMagBotsAPM4330(MagBotMoverCoupling):
+class GripperMagBotsAPM4330(CouplableMagBots):
     """Base class for Gripper MagBots. This class can handle multiple Gripper MagBots, allowing calculations to be vectorized.
 
-    The movers are coupled with the connections (rail mounts) of the MagBots as described in ``MagBotMoverCoupling``. Either the movers
+    The movers are coupled with the connections (rail mounts) of the MagBots as described in ``CouplableMagBots``. Either the movers
     attached to the connections are specified (static mode: ``indices_mover_c0``, ``indices_mover_c1`` and ``indices_mover_c2``) or not
     (dynamic mode), in which case the movers are attached to and detached from the connections at runtime (``attach_mover()``,
     ``detach_mover()``). The c-rotations of the attached movers are coupled with the gripper rotations and the finger
@@ -56,7 +56,7 @@ class GripperMagBotsAPM4330(MagBotMoverCoupling):
     """
 
     NUM_CONNECTIONS = 3
-    # yaw conventions in connection order (see MagBotMoverCoupling): kinematic connection yaw - rail mount yaw (rail_mount_1 is rotated
+    # yaw conventions in connection order (see CouplableMagBots): kinematic connection yaw - rail mount yaw (rail_mount_1 is rotated
     # by pi), the yaws of the rail mount sites, and the connections that are entered from the side of the flipped adapter (connection 0)
     RAIL_MOUNT_YAW_OFFSETS = np.array([0.0, np.pi, 0.0])
     RAIL_MOUNT_SITE_YAWS = np.array([np.pi, np.pi, 0.0])
@@ -348,7 +348,7 @@ class GripperMagBotsAPM4330(MagBotMoverCoupling):
         fingers. This method is vectorized and can therefore couple the rotations for multiple MagBots.
 
         The gripper rotations and the finger angle are derived from the kinematic connection yaws, i.e. the continuous yaws of the attached
-        movers (minus the yaw offset of the mover, see ``MagBotMoverCoupling``). The kinematic yaw of a connection without a mover (e.g.
+        movers (minus the yaw offset of the mover, see ``CouplableMagBots``). The kinematic yaw of a connection without a mover (e.g.
         a rail mount parked in a station) is held, i.e. a parked gripper does not move. The c-rotations of the attached movers are
         controlled by a PID controller, whereas the c-rotation actuators of all other movers are set to zero.
 

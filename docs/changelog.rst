@@ -43,7 +43,7 @@ General
     - ``SixDPlatformMagBotsAPM4330.moverSetPose2PlatformSetPose()`` calculates the platform pose from the mover poses.
       ``moverDist2PlatformZPos()`` calculates platform heights from mover distances and heights. It clips distances to the allowed
       range and requires both input arrays to have the same shape.
-9. Added a flexible coupling between movers and MagBots (``MagBotMoverCoupling``), used by both MagBot classes:
+9. Added ``CouplableMagBots``, a base class of both MagBot classes that couples movers and MagBots flexibly:
     - ``GripperMagBotsAPM4330`` and ``SixDPlatformMagBotsAPM4330`` require the number of movers in the environment (``num_movers``,
       second argument).
     - Dynamic mode (no mover indices): all movers carry the same mover adapter, and any mover can be attached to and detached from any
@@ -52,7 +52,7 @@ General
     - Static mode (``indices_mover_c0..c2`` / ``indices_mover_a/b``): the given movers are attached at initialization using the same
       mechanism; the behavior is unchanged.
     - ``GripperMagBotsAPM4330.control_gripper()`` and ``SixDPlatformMagBotsAPM4330.control_platform()`` couple only the attached movers
-      (shared implementation in ``MagBotMoverCoupling``). The kinematic yaw of a connection without a mover is held, i.e. a parked
+      (shared implementation in ``CouplableMagBots``). The kinematic yaw of a connection without a mover is held, i.e. a parked
       MagBot no longer moves when free movers rotate. The c-rotations of the free movers can be controlled by their impedance
       controllers, e.g. by switching the joint mask of the controller when a mover is attached or detached (see item 10).
     - The mover c-rotation actuators of both MagBots are named ``magbot_mover_actuator_c_{idx_mover}``, and the mover welds
