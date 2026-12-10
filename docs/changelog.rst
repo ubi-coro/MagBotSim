@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a12 (2026-12-10)
+Pre-Release v1.4.0a13 (2026-12-10)
 ----------------------------------
 
 General
@@ -55,6 +55,8 @@ General
 10. ``MoverImpedanceController.set_joint_mask()`` optionally sets the controls of disabled DoFs to zero (``data``) and no longer
     validates the joint mask.
 11. 6D-Platform MagBot: Standardize platform connection order to A=0 and B=1
+12. Added stations in which movers park and pick up MagBots (``GripperStation``, ``PlatformStation``, ``StationHandover``, optional
+    collision proxies via ``station_proxies``), see :ref:`stations_api_reference`.
 
 Bug Fixes
 ^^^^^^^^^
