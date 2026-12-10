@@ -7,6 +7,7 @@ import mujoco
 from mujoco import MjModel, MjData
 from gymnasium import logger
 from magbotsim.utils import rotations_utils, mujoco_utils
+from magbotsim.stations.station_collision_proxies import StationCollisionProxies
 from magbotsim.magbots.mover_coupling import CouplableMagBots
 from magbotsim.utils.rotations_utils import ContinuousYawExtractor
 
@@ -21,15 +22,21 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
     :param indices_mover_b: static mode: a numpy array of shape (num_magbots,) containing all indices of movers controlling the
         beta-rotation (around y-axis) of a platform, defaults to None
     :param cycle_time: the cycle time used in the BasicMagBotEnv (usually 1ms), defaults to 0.001
+    :param station_proxies: the hidden collision proxies for the station switch, defaults to None. If specified, the rail mount and mover
+        adapter meshes are visual-only, each rail mount gets a collision proxy and each mover adapter a rail rod (see
+        ``StationCollisionProxies``), which is required to park the MagBot in stations. If None, the meshes collide as usual.
 
     The rail mounts are numbered as connections: connection 0 (``rail_mount_0``) is attached to the mover that controls the alpha-rotation
     (mover a), connection 1 (``rail_mount_1``) to the mover that controls the beta-rotation (mover b). The movers are coupled with the
     connections as described in ``CouplableMagBots``: either the movers attached to the connections are specified (static mode:
     ``indices_mover_a`` and ``indices_mover_b``) or not (dynamic mode), in which case the movers are attached to and detached from the
-    connections at runtime (``attach_mover()``, ``detach_mover()``). The body frames of both rail mounts follow the same convention: the
-    x-axis is the axis along which an empty mover enters or leaves the rail mount and the flat side of the rail mount is located at -x.
+    connections at runtime (``attach_mover()``, ``detach_mover()``). The body frames of both rail mounts
+    follow the convention of ``StationCollisionProxies``: the x-axis is the axis along which an empty mover enters or leaves the rail mount
+    and the flat side of the rail mount is located at -x.
     """
 
+    # distance between the two rail mounts (= mover distance) in the default configuration in which the MagBot XML is generated
+    DEFAULT_MOVER_DIST = 0.402616  # [m]
     NUM_CONNECTIONS = 2
     # yaw conventions in connection order [a, b] (see CouplableMagBots): kinematic connection yaw - rail mount yaw (rail mount 1 is
     # rotated by pi relative to mover b), the yaws of the rail mount sites, and the connections that are entered from the side of the
@@ -50,8 +57,10 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         indices_mover_a: np.ndarray | None = None,
         indices_mover_b: np.ndarray | None = None,
         cycle_time: float = 0.001,
+        station_proxies: StationCollisionProxies | None = None,
     ) -> None:
         self.num_magbots = num_magbots
+        self.station_proxies = station_proxies
         self.magbots = []
 
         # mover coupling (static or dynamic mode), connection order [a, b]
@@ -81,6 +90,8 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         self.platform_joint_names = [f'ball_socket_joint_{idx_magbot}' for idx_magbot in range(0, self.num_magbots)]
         # platform qpos
         self.platform_pose_site_names = [f'platform_pose_site_{idx_magbot}' for idx_magbot in range(0, self.num_magbots)]
+        # slide joints of the MagBot bases (x, y)
+        self.base_xy_joint_names = [(f'platform_x_{idx_magbot}', f'platform_y_{idx_magbot}') for idx_magbot in range(0, self.num_magbots)]
 
         # couple mover rotation to platform rotations
         self.cycle_time = cycle_time
@@ -211,23 +222,40 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         # set mover c pose (attached movers), the c-rotations of all other movers are not controlled by the MagBot
         self._control_attached_mover_yaws(data=data, mover_poses_d=mover_poses_d, current_mover_qvels=current_mover_qvels)
 
-    def generate_magbot_xml_strings(self, initial_pos_xyz_mover_b: np.ndarray, custom_model_xml_strings: dict | None) -> dict:
+    def generate_magbot_xml_strings(
+        self, initial_pos_xyz_mover_b: np.ndarray, custom_model_xml_strings: dict | None, initial_yaw: np.ndarray | None = None
+    ) -> dict:
         """Generate the MuJoCo XML strings for all 6D-Platform MagBots and add them to the ``custom_model_xml_strings``-dict. The MagBots
-        are generated in their default configuration, i.e. the distance between the movers is 0.402616 m and the mover rotations are equal
-        to the platform c-rotation.
+        are generated in their default configuration, i.e. the distance between the movers is ``DEFAULT_MOVER_DIST`` and the mover
+        rotations are equal to the platform c-rotation.
 
         :param initial_pos_xyz_mover_b: the initial x,y,z-positions for all movers that control the b rotation of the platforms.
             Shape: (num_magbots,3)
         :param custom_model_xml_strings: the current ``custom_model_xml_strings``-dict which is modified by this method
+        :param initial_yaw: the initial c-rotation of the platforms [rad], i.e. the direction from mover a to mover b, defaults to None
+            (no rotation, i.e. mover a is located at -x of mover b). Shape: (num_magbots,)
         :return: the modified ``custom_model_xml_strings``-dict
         """
         assert initial_pos_xyz_mover_b.shape == (self.num_magbots, 3)
+        if initial_yaw is None:
+            initial_yaw = np.zeros(self.num_magbots)
+        assert initial_yaw.shape == (self.num_magbots,)
 
         if custom_model_xml_strings is None:
             custom_model_xml_strings = {}
 
+        # rail mount meshes are visual-only if the station collision proxies are used
+        contact_attr = ' contype="0" conaffinity="0"' if self.station_proxies is not None else ''
+
         # mover adapters of all movers that can carry a rail mount
         self._add_mover_adapters_xml(custom_model_xml_strings)
+
+        def rail_mount_proxy(idx_c: int, idx_magbot: int) -> str:
+            """Return the XML string of the rail mount collision proxy (empty if no station collision proxies are used)."""
+            if self.station_proxies is None:
+                return ''
+            # both rail mount body frames follow the convention of the proxies (flat side at -x), i.e. no mirroring
+            return '\n' + self.station_proxies.rail_mount_proxy_xml_str(body_name=f'rail_mount_{idx_c}_{idx_magbot}_proxy', mirror_x=False)
 
         for idx_magbot in range(0, self.num_magbots):
             # assets
@@ -265,6 +293,8 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
                     '\t\t<mesh name="toothed_belt_long_mesh" file="./magbots/6D_platform_XPlanar_APM4330/toothed_belt_long.stl" '
                     'scale="1 1 1" />',
                 ]
+                if self.station_proxies is not None:
+                    platform_assets_list.append(self.station_proxies.assets_xml_str())
                 platform_assets_xml_str = '\n'.join(platform_assets_list)
                 custom_assets_xml_str = custom_model_xml_strings.get('custom_assets_xml_str', None)
                 if custom_assets_xml_str is not None:
@@ -278,7 +308,7 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
                 f'\n\t\t<!-- 6D-Platform MagBot {idx_magbot} -->',
                 f'\t\t<body name="6D_platform_magbot_{idx_magbot}" pos="{initial_pos_xyz_mover_b[idx_magbot, 0]} '
                 f'{initial_pos_xyz_mover_b[idx_magbot, 1]} {initial_pos_xyz_mover_b[idx_magbot, 2] + 0.012}" gravcomp="1" '
-                'euler="0 0 3.1415927">',
+                f'euler="0 0 {initial_yaw[idx_magbot] + np.pi:.7f}">',
                 '\t\t\t<inertial mass="0.001" diaginertia="1e-6 1e-6 1e-6" pos="0 0 0"/>',
                 f'\t\t\t<joint name="platform_x_{idx_magbot}" type="slide" axis="1 0 0"/>',
                 f'\t\t\t<joint name="platform_y_{idx_magbot}" type="slide" axis="0 1 0"/>',
@@ -288,8 +318,8 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
                 f'\t\t\t\t<joint name="rail_mount_1_joint_{idx_magbot}" type="slide" axis="0 -1 0" damping="0.1"/>',
                 f'\t\t\t\t<joint name="rail_mount_1_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
                 f'\t\t\t\t<geom name="rail_mount_geom_1_{idx_magbot}" type="mesh" mesh="rail_mount_mesh_a" mass="0.5" pos="0 0 0" '
-                'euler="0 0 -1.5708" material="black"/>',
-                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=1, idx_magbot=idx_magbot),
+                f'euler="0 0 -1.5708" material="black"{contact_attr}/>',
+                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=1, idx_magbot=idx_magbot) + rail_mount_proxy(1, idx_magbot),
                 f'\t\t\t\t<body name="bevel_gear_A_0_{idx_magbot}" pos="0.0 0.0 0.038" gravcomp="1" euler="0 0 -1.5708">',
                 f'\t\t\t\t\t<geom name="bevel_gear_A_0_geom_{idx_magbot}" type="mesh" mesh="bevel_gear_mesh" mass="0.01" pos="0 0 0" '
                 'material="off_white"/>',
@@ -450,12 +480,12 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
                 '\t\t\t\t</body>',
                 '\t\t\t</body>',
                 '\t\t\t<!-- connection 0 (mover a) -->',
-                f'\t\t\t<body name="rail_mount_0_{idx_magbot}" pos="0.402616 0.0 0.0" gravcomp="1" euler="0 0 3.1416">',
+                f'\t\t\t<body name="rail_mount_0_{idx_magbot}" pos="{self.DEFAULT_MOVER_DIST} 0.0 0.0" gravcomp="1" euler="0 0 3.1416">',
                 f'\t\t\t\t<joint name="rail_mount_0_joint_{idx_magbot}" type="slide" axis="1 0 0" damping="0.1"/>',
                 f'\t\t\t\t<joint name="rail_mount_0_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
                 f'\t\t\t\t<geom name="rail_mount_geom_0_{idx_magbot}" type="mesh" mesh="rail_mount_mesh_b" mass="0.5" pos="0 0 0" '
-                'material="black"/>',
-                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=0, idx_magbot=idx_magbot),
+                f'material="black"{contact_attr}/>',
+                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=0, idx_magbot=idx_magbot) + rail_mount_proxy(0, idx_magbot),
                 f'\t\t\t\t<body name="bevel_gear_B_0_{idx_magbot}" pos="0.0 0.0 0.038" gravcomp="1" euler="0 0 0">',
                 f'\t\t\t\t\t<geom name="bevel_gear_B_0_geom_{idx_magbot}" type="mesh" mesh="bevel_gear_mesh" mass="0.01" pos="0 0 0" '
                 'material="off_white"/>',
@@ -548,6 +578,13 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
                 f'\t\t<exclude body1="rail_mount_0_{idx_magbot}" body2="rotation_plate_1_{idx_magbot}"/>',
                 f'\t\t<exclude body1="rail_mount_0_{idx_magbot}" body2="bevel_gear_B_0_{idx_magbot}"/>',
             ]
+            if self.station_proxies is not None:
+                # the rail mount proxies are located directly below the rotation plates and bevel gears of the rail mounts
+                for idx_c, bevel_gear in enumerate(['bevel_gear_A_0', 'bevel_gear_B_0']):
+                    platform_contact_list += [
+                        f'\t\t<exclude body1="rail_mount_{idx_c}_{idx_magbot}_proxy" body2="rotation_plate_{idx_c}_{idx_magbot}"/>',
+                        f'\t\t<exclude body1="rail_mount_{idx_c}_{idx_magbot}_proxy" body2="{bevel_gear}_{idx_magbot}"/>',
+                    ]
             platform_contact_xml_str = '\n'.join(platform_contact_list)
             custom_contact_xml_str = custom_model_xml_strings.get('custom_contact_xml_str', None)
             if custom_contact_xml_str is not None:
@@ -594,13 +631,16 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         :param adapter_yaw: the yaw of the adapter in the mover frame [rad]
         :return: the XML string
         """
+        # mover adapter meshes are visual-only if the station collision proxies are used
+        contact_attr = ' contype="0" conaffinity="0"' if self.station_proxies is not None else ''
+        rail_rod = '' if self.station_proxies is None else '\n' + self.station_proxies.rail_rod_xml_str(body_name=f'm_{idx_mover}_rail_rod')
         lines = [
             f'\t\t\t<site name="site_m_{idx_mover}" pos="0 0 0"/>',
             f'\n\t\t\t<body name="m_{idx_mover}_rail" pos="0 0 0.006" gravcomp="1" euler="0 0 {adapter_yaw:.9f}">',
             f'\t\t\t\t<geom name="m_{idx_mover}_to_mount_geom" type="mesh" mesh="mover_adapter" mass="0.065" pos="0 0 0" '
-            'material="green"/>',
+            f'material="green"{contact_attr}/>',
             f'\t\t\t\t<site name="m_{idx_mover}_rail_site" pos="0 0 0" euler="0 0 {self.MOVER_RAIL_SITE_YAW:.9f}" size="0.001" '
-            'type="sphere"/>',
+            'type="sphere"/>' + rail_rod,
             '\t\t\t</body>',
         ]
         return '\n'.join(lines)

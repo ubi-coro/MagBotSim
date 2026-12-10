@@ -5,6 +5,7 @@ from mujoco import MjModel, MjData
 from scipy.interpolate import CubicSpline
 from magbotsim.utils import rotations_utils, mujoco_utils
 from magbotsim.utils.rotations_utils import ContinuousYawExtractor
+from magbotsim.stations.station_collision_proxies import StationCollisionProxies
 from magbotsim.magbots.mover_coupling import CouplableMagBots
 
 
@@ -34,6 +35,21 @@ class GripperMagBotsAPM4330Params:
     f_d_max: float = 0.017
 
 
+def _m2_offset_from_m0m1_dist(m0m1_dist: float, magbot_params: GripperMagBotsAPM4330Params) -> float:
+    """Calculate the distance between the mover attached to connection 2 and the line through the movers attached to connection 0 and 1
+    for a given distance between the movers attached to connection 0 and 1, i.e. the m2 offset that results from the kinematics of the
+    Gripper MagBot (platform height as in ``moverSetPose2GripperSetPose()``, mover 2 distance as in ``gripperSetPose2MoverSetPose()``
+    without single-track mode).
+
+    :param m0m1_dist: the distance between the movers attached to connection 0 and 1 [m]
+    :param magbot_params: the parameters of the Gripper MagBot
+    :return: the distance between the mover attached to connection 2 and the line through the movers attached to connection 0 and 1 [m]
+    """
+    p = magbot_params
+    z_p = p.z_b01 + p.z_t01 + np.sqrt(p.k_01**2 - (0.5 * m0m1_dist - p.x_b01 - p.x_t01) ** 2)
+    return float(p.x_t2 + p.x_b2 + np.sqrt(p.k_2**2 - (z_p - p.z_t2 - p.z_b2) ** 2))
+
+
 class GripperMagBotsAPM4330(CouplableMagBots):
     """Base class for Gripper MagBots. This class can handle multiple Gripper MagBots, allowing calculations to be vectorized.
 
@@ -53,8 +69,16 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         defaults to None
     :param magbot_params: an instance of GripperMagBotsAPM4330Params, defaults to None (default parameters)
     :param cycle_time: the cycle time used in the BasicMagBotEnv (usually 1ms), defaults to 0.001
+    :param station_proxies: the hidden collision proxies for the station switch, defaults to None. If specified, the rail mount
+        meshes are visual-only and each rail mount gets a collision proxy (see ``StationCollisionProxies``), which is required to park the
+        MagBot in stations. If None, the rail mount meshes collide as usual.
     """
 
+    # default configuration in which the MagBot XML is generated: distance between the rail mounts of connection 0 and 1 (= mover
+    # distance), and distance between the rail mount of connection 2 and the line through the rail mounts of connection 0 and 1 (approx.
+    # 0.12 m), derived from the kinematics with the default parameters, so that the default configuration is exactly reachable
+    DEFAULT_M0M1_DIST = 0.48  # [m]
+    DEFAULT_M2_OFFSET = _m2_offset_from_m0m1_dist(DEFAULT_M0M1_DIST, GripperMagBotsAPM4330Params())  # [m]
     NUM_CONNECTIONS = 3
     # yaw conventions in connection order (see CouplableMagBots): kinematic connection yaw - rail mount yaw (rail_mount_1 is rotated
     # by pi), the yaws of the rail mount sites, and the connections that are entered from the side of the flipped adapter (connection 0)
@@ -76,8 +100,10 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         indices_mover_c2: np.ndarray | None = None,
         magbot_params: GripperMagBotsAPM4330Params | None = None,
         cycle_time: float = 0.001,
+        station_proxies: StationCollisionProxies | None = None,
     ) -> None:
         self.num_magbots = num_magbots
+        self.station_proxies = station_proxies
         self.magbots = []
         self.magbot_params = GripperMagBotsAPM4330Params() if magbot_params is None else magbot_params
         if self.magbot_params.s_m0 != self.magbot_params.s_m1:
@@ -97,6 +123,8 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         self.gripper_f_joint_names = [f'gripper_jaw_1_hinge_{idx_magbot}' for idx_magbot in range(0, self.num_magbots)]
 
         self.gripper_pose_site_names = [f'gripper_pose_site_{idx_magbot}' for idx_magbot in range(0, self.num_magbots)]
+        # slide joints of the MagBot bases (x, y)
+        self.base_xy_joint_names = [(f'gripper_x_{idx_magbot}', f'gripper_y_{idx_magbot}') for idx_magbot in range(0, self.num_magbots)]
 
         # gripper finger pads (used to measure the distance between the two fingers)
         self.gripper_pad_1_geom_names = [f'gripper_pad_1_{idx_magbot}' for idx_magbot in range(0, self.num_magbots)]
@@ -383,20 +411,39 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         # set mover c pose (attached movers), the c-rotations of all other movers are not controlled by the MagBot
         self._control_attached_mover_yaws(data=data, mover_poses_d=mover_poses_d, current_mover_qvels=current_mover_qvels)
 
-    def generate_magbot_xml_strings(self, initial_pos_xyz_mover_c0: np.ndarray, custom_model_xml_strings: dict | None) -> dict:
+    def generate_magbot_xml_strings(
+        self, initial_pos_xyz_mover_c0: np.ndarray, custom_model_xml_strings: dict | None, initial_yaw: np.ndarray | None = None
+    ) -> dict:
         """Generate the MuJoCo XML strings for all Gripper MagBots and add them to the ``custom_model_xml_strings``-dict.
 
         :param initial_pos_xyz_mover_c0: the initial x,y,z-positions for all movers attached to connection 0. Shape: (num_magbots,3)
         :param custom_model_xml_strings: the current ``custom_model_xml_strings``-dict which is modified by this method
+        :param initial_yaw: the initial rotation of the MagBots about the z-axis at connection 0 [rad], defaults to None (no rotation).
+            Shape: (num_magbots,)
         :return: the modified ``custom_model_xml_strings``-dict
         """
         assert initial_pos_xyz_mover_c0.shape == (self.num_magbots, 3)
+        if initial_yaw is None:
+            initial_yaw = np.zeros(self.num_magbots)
+        assert initial_yaw.shape == (self.num_magbots,)
 
         if custom_model_xml_strings is None:
             custom_model_xml_strings = {}
 
+        # rail mount meshes are visual-only if the station collision proxies are used
+        rail_mount_contact_attr = ' contype="0" conaffinity="0"' if self.station_proxies is not None else ''
+
         # mover adapters of all movers that can carry a rail mount
         self._add_mover_adapters_xml(custom_model_xml_strings)
+
+        def rail_mount_proxy(idx_c: int, idx_magbot: int) -> str:
+            """Return the XML string of the rail mount collision proxy (empty if no station collision proxies are used)."""
+            if self.station_proxies is None:
+                return ''
+            # the footprint of rail mount 2 is mirrored in x-direction (rail_mount_m1m2.stl rotated by +90 deg instead of -90 deg)
+            return '\n' + self.station_proxies.rail_mount_proxy_xml_str(
+                body_name=f'rail_mount_{idx_c}_{idx_magbot}_proxy', mirror_x=idx_c == 2
+            )
 
         for idx_magbot in range(0, self.num_magbots):
             if idx_magbot == 0:
@@ -477,6 +524,8 @@ class GripperMagBotsAPM4330(CouplableMagBots):
                     '\t\t<mesh name="shaft_3x45mm" file="magbots/gripper_XPlanar_APM4330/gripper/shaft_3x45mm.stl" scale="1 1 1" />',
                     '\t\t<mesh name="flanged_pulley" file="magbots/gripper_XPlanar_APM4330/gripper/flanged_pulley.stl" scale="1 1 1" />',
                 ]
+                if self.station_proxies is not None:
+                    gripper_assets_list.append(self.station_proxies.assets_xml_str())
                 gripper_assets_xml_str = '\n'.join(gripper_assets_list)
                 custom_assets_xml_str = custom_model_xml_strings.get('custom_assets_xml_str', None)
                 if custom_assets_xml_str is not None:
@@ -489,7 +538,8 @@ class GripperMagBotsAPM4330(CouplableMagBots):
             gripper_magbot_list = [
                 f'\n\t\t<!-- Gripper MagBot {idx_magbot} -->',
                 f'\t\t<body name="gripper_magbot_{idx_magbot}" pos="{initial_pos_xyz_mover_c0[idx_magbot, 0]} '
-                f'{initial_pos_xyz_mover_c0[idx_magbot, 1]} {initial_pos_xyz_mover_c0[idx_magbot, 2] + 0.012}" gravcomp="1">',
+                f'{initial_pos_xyz_mover_c0[idx_magbot, 1]} {initial_pos_xyz_mover_c0[idx_magbot, 2] + 0.012}" '
+                f'euler="0 0 {initial_yaw[idx_magbot]:.7f}" gravcomp="1">',
                 '\t\t\t<inertial mass="0.001" diaginertia="1e-6 1e-6 1e-6" pos="0 0 0"/>',
                 f'\t\t\t<joint name="gripper_x_{idx_magbot}" type="slide" axis="1 0 0"/>',
                 f'\t\t\t<joint name="gripper_y_{idx_magbot}" type="slide" axis="0 1 0"/>',
@@ -499,8 +549,8 @@ class GripperMagBotsAPM4330(CouplableMagBots):
                 f'\t\t\t\t<joint name="rail_mount_0_joint_{idx_magbot}" type="slide" axis="1 0 0" damping="0.1"/>',
                 f'\t\t\t\t<joint name="rail_mount_0_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
                 f'\t\t\t\t<geom name="rail_mount_geom_0_{idx_magbot}" type="mesh" mesh="rail_mount_m0_mesh" mass="0.5" pos="0 0 0" '
-                'material="black"/>',
-                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=0, idx_magbot=idx_magbot),
+                f'material="black"{rail_mount_contact_attr}/>',
+                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=0, idx_magbot=idx_magbot) + rail_mount_proxy(0, idx_magbot),
                 f'\t\t\t\t<body name="rotation_plate_m0_{idx_magbot}" pos="0 0 0.0285" gravcomp="1">',
                 f'\t\t\t\t\t<joint name="rotation_plate_m0_joint_{idx_magbot}" type="hinge" axis="0 0 1" pos="0 0 0" damping="0"/>',
                 f'\t\t\t\t\t<geom name="rotation_plate_m0_geom_{idx_magbot}" type="mesh" pos="0 0 0" mass="0.01" mesh="rotation_plate_m0" '
@@ -832,12 +882,12 @@ class GripperMagBotsAPM4330(CouplableMagBots):
                 '\t\t\t\t</body>',
                 '\t\t\t</body>',
                 '\t\t\t<!-- connection 1 -->',
-                f'\t\t\t<body name="rail_mount_1_{idx_magbot}" pos="0.48 0 0" euler="0 0 3.14159" gravcomp="1">',
+                f'\t\t\t<body name="rail_mount_1_{idx_magbot}" pos="{self.DEFAULT_M0M1_DIST} 0 0" euler="0 0 3.14159" gravcomp="1">',
                 f'\t\t\t\t<joint name="rail_mount_1_joint_{idx_magbot}" type="slide" axis="1 0 0" damping="0.1"/>',
                 f'\t\t\t\t<joint name="rail_mount_1_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
                 f'\t\t\t\t<geom name="rail_mount_geom_1_{idx_magbot}" type="mesh" euler="0 0 -1.5707963" mesh="rail_mount_m1m2_mesh" '
-                'mass="0.5" pos="0 0 0" material="black"/>',
-                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=1, idx_magbot=idx_magbot),
+                f'mass="0.5" pos="0 0 0" material="black"{rail_mount_contact_attr}/>',
+                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=1, idx_magbot=idx_magbot) + rail_mount_proxy(1, idx_magbot),
                 f'\t\t\t\t<body name="rotation_plate_m1_{idx_magbot}" pos="0 0 0.0285" euler="0 0 3.14159" gravcomp="1">',
                 f'\t\t\t\t\t<joint name="rotation_plate_m1_joint_{idx_magbot}" type="hinge" axis="0 0 1" pos="0 0 0" damping="0"/>',
                 f'\t\t\t\t\t<geom name="rotation_plate_m1_geom_{idx_magbot}" type="mesh" pos="0 0 0" mass="0.01" mesh="rotation_plate_m1" '
@@ -878,12 +928,13 @@ class GripperMagBotsAPM4330(CouplableMagBots):
                 '\t\t\t\t</body>',
                 '\t\t\t</body>',
                 '\t\t\t<!-- connection 2 -->',
-                f'\t\t\t<body name="rail_mount_2_{idx_magbot}" pos="0.24 -0.12 0" gravcomp="1">',
+                f'\t\t\t<body name="rail_mount_2_{idx_magbot}" pos="{0.5 * self.DEFAULT_M0M1_DIST} {-self.DEFAULT_M2_OFFSET} 0" '
+                'gravcomp="1">',
                 f'\t\t\t\t<joint name="rail_mount_2_joint_{idx_magbot}" type="slide" axis="0 1 0" damping="0.1"/>',
                 f'\t\t\t\t<joint name="rail_mount_2_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
                 f'\t\t\t\t<geom name="rail_mount_geom_2_{idx_magbot}" type="mesh" mesh="rail_mount_m1m2_mesh" euler="0 0 1.5707963" '
-                'mass="0.5" pos="0 0 0" material="black"/>',
-                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=2, idx_magbot=idx_magbot),
+                f'mass="0.5" pos="0 0 0" material="black"{rail_mount_contact_attr}/>',
+                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=2, idx_magbot=idx_magbot) + rail_mount_proxy(2, idx_magbot),
                 f'\t\t\t\t<body name="rotation_plate_m2_{idx_magbot}" pos="0 0 0.0285" gravcomp="1">',
                 f'\t\t\t\t\t<joint name="rotation_plate_m2_joint_{idx_magbot}" type="hinge" axis="0 0 1" pos="0 0 0" damping="0"/>',
                 f'\t\t\t\t\t<geom name="rotation_plate_m2_geom_{idx_magbot}" type="mesh" pos="0 0 0" mass="0.01" mesh="rotation_plate_m2" '
@@ -950,6 +1001,12 @@ class GripperMagBotsAPM4330(CouplableMagBots):
                 f'\t\t<exclude body1="k1_toothed_belt_{idx_magbot}" body2="platform_{idx_magbot}"/>',
                 f'\t\t<exclude body1="k2_toothed_belt_{idx_magbot}" body2="platform_{idx_magbot}"/>',
             ]
+            if self.station_proxies is not None:
+                # the rail mount proxies touch the rotation plates (top of the proxy = bottom of the rotation plate)
+                gripper_contact_list += [
+                    f'\t\t<exclude body1="rail_mount_{idx_c}_{idx_magbot}_proxy" body2="rotation_plate_m{idx_c}_{idx_magbot}"/>'
+                    for idx_c in range(0, 3)
+                ]
             gripper_contact_xml_str = '\n'.join(gripper_contact_list)
             custom_contact_xml_str = custom_model_xml_strings.get('custom_contact_xml_str', None)
             if custom_contact_xml_str is not None:
@@ -1002,18 +1059,22 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         :param adapter_yaw: the yaw of the adapter in the mover frame [rad]
         :return: the XML string
         """
+        # mover adapter meshes are visual-only if the station collision proxies are used
+        contact_attr = ' contype="0" conaffinity="0"' if self.station_proxies is not None else ''
+        rail_rod = '' if self.station_proxies is None else '\n' + self.station_proxies.rail_rod_xml_str(body_name=f'm_{idx_mover}_rail_rod')
         lines = [
             f'\t\t\t<site name="site_m_{idx_mover}" pos="0 0 0"/>',
             f'\n\t\t\t<body name="m_{idx_mover}_rail" pos="0 0 0.006" gravcomp="1" euler="0 0 {adapter_yaw:.9f}">',
             f'\t\t\t\t<geom name="m_{idx_mover}_to_mount_geom" type="mesh" mesh="mover_adapter" mass="0.065" pos="0 0 0" '
-            'material="black"/>',
+            f'material="black"{contact_attr}/>',
             f'\t\t\t\t<site name="m_{idx_mover}_rail_site" pos="0 0 0" euler="0 0 {self.MOVER_RAIL_SITE_YAW:.9f}" size="0.001" '
             'type="sphere"/>',
             f'\t\t\t\t<geom name="m_{idx_mover}_pin_1_geom" type="mesh" pos="-0.017 0 0.0125" euler="0 0 -1.5708" '
-            'mesh="spring_loaded_pin" material="black"/>',
+            f'mesh="spring_loaded_pin" material="black"{contact_attr}/>',
             f'\t\t\t\t<geom name="m_{idx_mover}_pin_2_geom" type="mesh" pos="0.017 0 0.0125" euler="0 0 1.5708" '
-            'mesh="spring_loaded_pin" material="black"/>',
-            f'\t\t\t\t<geom name="m_{idx_mover}_cover_base" type="mesh" pos="0 0 0.0167" mesh="cover_base" material="black"/>',
+            f'mesh="spring_loaded_pin" material="black"{contact_attr}/>',
+            f'\t\t\t\t<geom name="m_{idx_mover}_cover_base" type="mesh" pos="0 0 0.0167" mesh="cover_base" material="black"'
+            f'{contact_attr}/>' + rail_rod,
             '\t\t\t</body>',
         ]
         return '\n'.join(lines)
