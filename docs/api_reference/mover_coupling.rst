@@ -3,9 +3,12 @@
 Mover Coupling
 ==============
 
-The coupling between the movers and the connections (rail mounts) of the MagBots is shared by all MagBot classes. In static mode, the movers
-attached to the connections are specified at initialization. In dynamic mode, any mover can be attached to and detached from any
-connection at runtime, e.g. to pick up a MagBot from a station and to put it back.
+Movers carry and move a MagBot by attaching to its rail mounts, called connections. There are two ways to assign movers to these connections:
+
+* **Static mode:** Specify the mover for each connection when creating the MagBot.
+* **Dynamic mode:** Attach and detach movers during the simulation, for example to pick up a MagBot from a station and return it later.
+
+All MagBot classes use the coupling API below.
 
 .. autoclass:: magbotsim.magbots.mover_coupling.CouplableMagBots
   :members:
