@@ -60,6 +60,7 @@ General
       stored per mover.
 10. ``MoverImpedanceController.set_joint_mask()`` optionally sets the controls of disabled DoFs to zero (``data``) and no longer
     validates the joint mask.
+11. 6D-Platform MagBot: Standardize platform connection order to A=0 and B=1
 
 Bug Fixes
 ^^^^^^^^^

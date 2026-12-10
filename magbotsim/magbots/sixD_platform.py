@@ -22,8 +22,8 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         beta-rotation (around y-axis) of a platform, defaults to None
     :param cycle_time: the cycle time used in the BasicMagBotEnv (usually 1ms), defaults to 0.001
 
-    The rail mounts are numbered as connections: connection 0 (``rail_mount_0``) is attached to the mover that controls the beta-rotation
-    (mover b), connection 1 (``rail_mount_1``) to the mover that controls the alpha-rotation (mover a). The movers are coupled with the
+    The rail mounts are numbered as connections: connection 0 (``rail_mount_0``) is attached to the mover that controls the alpha-rotation
+    (mover a), connection 1 (``rail_mount_1``) to the mover that controls the beta-rotation (mover b). The movers are coupled with the
     connections as described in ``CouplableMagBots``: either the movers attached to the connections are specified (static mode:
     ``indices_mover_a`` and ``indices_mover_b``) or not (dynamic mode), in which case the movers are attached to and detached from the
     connections at runtime (``attach_mover()``, ``detach_mover()``). The body frames of both rail mounts follow the same convention: the
@@ -31,15 +31,15 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
     """
 
     NUM_CONNECTIONS = 2
-    # yaw conventions in connection order [b, a] (see CouplableMagBots): kinematic connection yaw - rail mount yaw (rail mount 0 is
+    # yaw conventions in connection order [a, b] (see CouplableMagBots): kinematic connection yaw - rail mount yaw (rail mount 1 is
     # rotated by pi relative to mover b), the yaws of the rail mount sites, and the connections that are entered from the side of the
-    # flipped adapter (connection 1)
-    RAIL_MOUNT_YAW_OFFSETS = np.array([np.pi, 0.0])
+    # flipped adapter (connection 0)
+    RAIL_MOUNT_YAW_OFFSETS = np.array([0.0, np.pi])
     RAIL_MOUNT_SITE_YAWS = np.array([np.pi, np.pi])
-    FLIPPED_ADAPTER_CONNECTIONS = np.array([False, True])
+    FLIPPED_ADAPTER_CONNECTIONS = np.array([True, False])
     # yaw offsets (mover yaw - kinematic connection yaw) of movers with the standard adapter (dynamic mode), i.e. a mover attached to
-    # connection 1 (mover a) is rotated by pi; equal to mover_yaw_offsets(), which derives them from the yaw conventions above (see tests)
-    MOVER_YAW_OFFSETS = np.array([0.0, np.pi])
+    # connection 0 (mover a) is rotated by pi; equal to mover_yaw_offsets(), which derives them from the yaw conventions above (see tests)
+    MOVER_YAW_OFFSETS = np.array([np.pi, 0.0])
     MOVER_WELD_ATTRS = ' solref="0.001 1" solimp="0.9999 0.9999 0.001"'
     MOVER_EXCLUDE_BODIES = ('m_{idx_mover}_rail',)
 
@@ -54,9 +54,9 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         self.num_magbots = num_magbots
         self.magbots = []
 
-        # mover coupling (static or dynamic mode), connection order [b, a]
+        # mover coupling (static or dynamic mode), connection order [a, b]
         assert (indices_mover_a is None) == (indices_mover_b is None), 'specify the movers of both connections or of none (dynamic mode)'
-        connection_mover_indices = None if indices_mover_a is None else np.stack([indices_mover_b, indices_mover_a], axis=1)
+        connection_mover_indices = None if indices_mover_a is None else np.stack([indices_mover_a, indices_mover_b], axis=1)
         self._init_mover_coupling(num_magbots=num_magbots, num_movers=num_movers, connection_mover_indices=connection_mover_indices)
 
         # minimum and maximum mover distance
@@ -148,7 +148,7 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         self._update_cached_platform_qpos_indices(model)
         # platform site IDs
         self._update_cached_platform_site_ids(model)
-        # rail mount body IDs ([idx_magbot, idx_c]: rail mount of connection idx_c (0: mover b, 1: mover a)) and mover weld IDs
+        # rail mount body IDs ([idx_magbot, idx_c]: rail mount of connection idx_c (0: mover a, 1: mover b)) and mover weld IDs
         self._update_cached_coupling_ids(model)
         # MagBot mass
         self.magbot_masses = np.zeros((self.num_magbots,))
@@ -160,13 +160,13 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
 
     def _get_magbot_c_rotations(self, xy_connections: np.ndarray) -> np.ndarray:
         """Return the platform c-rotations resulting from the positions of the connections, i.e. the direction from the center between
-        the two connections to connection 0 (mover b).
+        the two connections to connection 1 (mover b).
 
         :param xy_connections: the (x,y) positions of the connections. Shape: (num_magbots,2,2)
         :return: the platform c-rotations in (-pi, pi] [rad]. Shape: (num_magbots,)
         """
-        xy_b = xy_connections[:, 0]
-        xy_p = 0.5 * (xy_b + xy_connections[:, 1])
+        xy_b = xy_connections[:, 1]
+        xy_p = 0.5 * (xy_connections[:, 0] + xy_b)
         return np.arctan2(xy_b[:, 1] - xy_p[:, 1], xy_b[:, 0] - xy_p[:, 0])
 
     def control_platform(
@@ -196,14 +196,14 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         if len(mover_poses_d.shape) > 2:
             mover_poses_d = mover_poses_d.reshape((-1, 6))
 
-        # kinematic connection yaws, connection order [b, a]
+        # kinematic connection yaws, connection order [a, b]
         _, xy_connections = self._update_connection_yaws(data=data, mover_poses_d=mover_poses_d, current_mover_qpos=current_mover_qpos)
         assert self.connection_yaws is not None
 
         # platform rotations
         c = self.platform_c_unwrapper.update_from_angle(self._get_magbot_c_rotations(xy_connections))
-        a = self.gear_ratio_mover2platform_a * (c - self.connection_yaws[:, 1])
-        b = self.gear_ratio_mover2platform_b * (c - self.connection_yaws[:, 0])
+        a = self.gear_ratio_mover2platform_a * (c - self.connection_yaws[:, 0])
+        b = self.gear_ratio_mover2platform_b * (c - self.connection_yaws[:, 1])
 
         data.ctrl[self.platform_ab_actuator_ids[:, 0]] = -a  # Joint x-axis points opposite to platform x-axis
         data.ctrl[self.platform_ab_actuator_ids[:, 1]] = -b  # Joint y-axis points opposite to platform y-axis
@@ -283,13 +283,13 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
                 f'\t\t\t<joint name="platform_x_{idx_magbot}" type="slide" axis="1 0 0"/>',
                 f'\t\t\t<joint name="platform_y_{idx_magbot}" type="slide" axis="0 1 0"/>',
                 f'\t\t\t<joint name="platform_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
-                '\t\t\t<!-- connection 0 (mover b) -->',
-                f'\t\t\t<body name="rail_mount_0_{idx_magbot}" pos="0.0 0.0 0.0" gravcomp="1">',
-                f'\t\t\t\t<joint name="rail_mount_0_joint_{idx_magbot}" type="slide" axis="0 -1 0" damping="0.1"/>',
-                f'\t\t\t\t<joint name="rail_mount_0_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
-                f'\t\t\t\t<geom name="rail_mount_geom_0_{idx_magbot}" type="mesh" mesh="rail_mount_mesh_a" mass="0.5" pos="0 0 0" '
+                '\t\t\t<!-- connection 1 (mover b) -->',
+                f'\t\t\t<body name="rail_mount_1_{idx_magbot}" pos="0.0 0.0 0.0" gravcomp="1">',
+                f'\t\t\t\t<joint name="rail_mount_1_joint_{idx_magbot}" type="slide" axis="0 -1 0" damping="0.1"/>',
+                f'\t\t\t\t<joint name="rail_mount_1_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
+                f'\t\t\t\t<geom name="rail_mount_geom_1_{idx_magbot}" type="mesh" mesh="rail_mount_mesh_a" mass="0.5" pos="0 0 0" '
                 'euler="0 0 -1.5708" material="black"/>',
-                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=0, idx_magbot=idx_magbot),
+                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=1, idx_magbot=idx_magbot),
                 f'\t\t\t\t<body name="bevel_gear_A_0_{idx_magbot}" pos="0.0 0.0 0.038" gravcomp="1" euler="0 0 -1.5708">',
                 f'\t\t\t\t\t<geom name="bevel_gear_A_0_geom_{idx_magbot}" type="mesh" mesh="bevel_gear_mesh" mass="0.01" pos="0 0 0" '
                 'material="off_white"/>',
@@ -449,13 +449,13 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
                 '\t\t\t\t\t</body>',
                 '\t\t\t\t</body>',
                 '\t\t\t</body>',
-                '\t\t\t<!-- connection 1 (mover a) -->',
-                f'\t\t\t<body name="rail_mount_1_{idx_magbot}" pos="0.402616 0.0 0.0" gravcomp="1" euler="0 0 3.1416">',
-                f'\t\t\t\t<joint name="rail_mount_1_joint_{idx_magbot}" type="slide" axis="1 0 0" damping="0.1"/>',
-                f'\t\t\t\t<joint name="rail_mount_1_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
-                f'\t\t\t\t<geom name="rail_mount_geom_1_{idx_magbot}" type="mesh" mesh="rail_mount_mesh_b" mass="0.5" pos="0 0 0" '
+                '\t\t\t<!-- connection 0 (mover a) -->',
+                f'\t\t\t<body name="rail_mount_0_{idx_magbot}" pos="0.402616 0.0 0.0" gravcomp="1" euler="0 0 3.1416">',
+                f'\t\t\t\t<joint name="rail_mount_0_joint_{idx_magbot}" type="slide" axis="1 0 0" damping="0.1"/>',
+                f'\t\t\t\t<joint name="rail_mount_0_joint_yaw_{idx_magbot}" type="hinge" axis="0 0 1"/>',
+                f'\t\t\t\t<geom name="rail_mount_geom_0_{idx_magbot}" type="mesh" mesh="rail_mount_mesh_b" mass="0.5" pos="0 0 0" '
                 'material="black"/>',
-                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=1, idx_magbot=idx_magbot),
+                '\t\t\t\t' + self._rail_mount_site_xml_str(idx_c=0, idx_magbot=idx_magbot),
                 f'\t\t\t\t<body name="bevel_gear_B_0_{idx_magbot}" pos="0.0 0.0 0.038" gravcomp="1" euler="0 0 0">',
                 f'\t\t\t\t\t<geom name="bevel_gear_B_0_geom_{idx_magbot}" type="mesh" mesh="bevel_gear_mesh" mass="0.01" pos="0 0 0" '
                 'material="off_white"/>',
@@ -543,10 +543,10 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
                 f'\t\t<exclude body1="gt2_pulley_B_1_{idx_magbot}" body2="solid_connection_0_{idx_magbot}"/>',
                 f'\t\t<exclude body1="gt2_pulley_A_1_{idx_magbot}" body2="solid_connection_1_{idx_magbot}"/>',
                 f'\t\t<exclude body1="gt2_pulley_A_2_{idx_magbot}" body2="solid_connection_1_{idx_magbot}"/>',
-                f'\t\t<exclude body1="rail_mount_0_{idx_magbot}" body2="rotation_plate_0_{idx_magbot}"/>',
-                f'\t\t<exclude body1="rail_mount_0_{idx_magbot}" body2="bevel_gear_A_0_{idx_magbot}"/>',
-                f'\t\t<exclude body1="rail_mount_1_{idx_magbot}" body2="rotation_plate_1_{idx_magbot}"/>',
-                f'\t\t<exclude body1="rail_mount_1_{idx_magbot}" body2="bevel_gear_B_0_{idx_magbot}"/>',
+                f'\t\t<exclude body1="rail_mount_1_{idx_magbot}" body2="rotation_plate_0_{idx_magbot}"/>',
+                f'\t\t<exclude body1="rail_mount_1_{idx_magbot}" body2="bevel_gear_A_0_{idx_magbot}"/>',
+                f'\t\t<exclude body1="rail_mount_0_{idx_magbot}" body2="rotation_plate_1_{idx_magbot}"/>',
+                f'\t\t<exclude body1="rail_mount_0_{idx_magbot}" body2="bevel_gear_B_0_{idx_magbot}"/>',
             ]
             platform_contact_xml_str = '\n'.join(platform_contact_list)
             custom_contact_xml_str = custom_model_xml_strings.get('custom_contact_xml_str', None)

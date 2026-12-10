@@ -70,8 +70,8 @@ def test_static_mode_unused_movers() -> None:
 def test_static_mode_platform() -> None:
     magbots = SixDPlatformMagBotsAPM4330(num_magbots=2, num_movers=4, indices_mover_a=np.array([0, 2]), indices_mover_b=np.array([1, 3]))
     assert not magbots.dynamic_mover_coupling
-    # connection order [b, a]
-    assert np.array_equal(magbots.connection_mover_indices, [[1, 0], [3, 2]])
+    # connection order [a, b]
+    assert np.array_equal(magbots.connection_mover_indices, [[0, 1], [2, 3]])
     assert np.allclose(magbots.mover_adapter_yaws, [-np.pi / 2, np.pi / 2] * 2)
     for idx_magbot in range(2):
         for idx_c in range(2):
@@ -196,6 +196,33 @@ def _control_magbot(magbots, model: mujoco.MjModel, data: mujoco.MjData, mover_y
 
 def _magbot_actuator_ids(magbots) -> np.ndarray:
     return magbots.gripper_abf_actuator_ids if isinstance(magbots, GripperMagBotsAPM4330) else magbots.platform_ab_actuator_ids
+
+
+@pytest.mark.parametrize('idx_c', [0, 1], ids=['A', 'B'])
+@pytest.mark.parametrize('yaw_change', [-0.2, 0.2])
+def test_dynamic_platform_connections_control_a_then_b(idx_c, yaw_change) -> None:
+    """Verify A/B docking orientations and that each connection controls only its corresponding platform tilt."""
+    platform, _, model = _make_dynamic_model(SixDPlatformMagBotsAPM4330)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    np.testing.assert_allclose(platform.mover_yaw_offsets(), [np.pi, 0.0], atol=1e-12)
+    yaws_d = np.zeros(platform.num_movers)
+    assignment = ASSIGNMENTS[SixDPlatformMagBotsAPM4330]
+    for connection, mover in assignment.items():
+        yaws_d[mover] = _dock(platform, model, data, idx_mover=mover, idx_c=connection)
+        expected_yaw = np.pi if connection == 0 else 0.0
+        assert wrap_angle(yaws_d[mover] - expected_yaw) == pytest.approx(0.0, abs=1e-5)
+        platform.attach_mover(data=data, idx_mover=mover, idx_magbot=0, idx_c=connection)
+    _control_magbot(platform, model, data, yaws_d)
+    initial_ctrl = data.ctrl[platform.platform_ab_actuator_ids].copy()
+    mover = assignment[idx_c]
+    xy = _mover_qpos(model, data, platform.num_movers)[mover, :2]
+    yaws_d[mover] += yaw_change
+    _set_mover_pose(model, data, mover, xy, yaws_d[mover])
+    _control_magbot(platform, model, data, yaws_d)
+    expected_change = np.zeros((1, 2))
+    expected_change[0, idx_c] = [0.119, 0.131][idx_c] * yaw_change
+    np.testing.assert_allclose(data.ctrl[platform.platform_ab_actuator_ids] - initial_ctrl, expected_change, atol=1e-12)
 
 
 def test_dynamic_mode_model(scene) -> None:
@@ -336,7 +363,8 @@ def test_attach_after_full_turn(scene) -> None:
     yaw is shifted by 2*pi: the continuous mover yaw and the set yaw are aligned with the held kinematic connection yaw.
     """
     magbots, _, model, data = scene
-    idx_mover, idx_c = 0, 1
+    idx_mover = 0
+    idx_c = 1 if isinstance(magbots, GripperMagBotsAPM4330) else 0
     yaws_d = np.zeros(magbots.num_movers)
 
     # no mover attached: the kinematic connection yaws are held
