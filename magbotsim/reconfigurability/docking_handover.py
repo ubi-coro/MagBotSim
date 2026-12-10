@@ -211,10 +211,13 @@ class DockingHandover:
         :param idx_magbot: the index of the MagBot
         :param idx_c: the index of the connection (the rail mount must be parked)
         """
+        assert 0 <= idx_magbot < self.num_magbots, 'MagBot index out of range'
+        assert 0 <= idx_c < self.num_connections, 'connection index out of range'
         assert self.connections_parked[idx_magbot, idx_c], f'connection {idx_c} of MagBot {idx_magbot} is not parked'
         idx_station = self.connection_station_indices[idx_magbot, idx_c]
-        data.eq_active[self.eq_ids_station_weld[idx_magbot, idx_c, idx_station]] = 0
+        # attach_mover validates the mover and connection before changing state; keep the station weld until it succeeds.
         self.magbots.attach_mover(data=data, idx_mover=idx_mover, idx_magbot=idx_magbot, idx_c=idx_c)
+        data.eq_active[self.eq_ids_station_weld[idx_magbot, idx_c, idx_station]] = 0
         self.connection_station_indices[idx_magbot, idx_c] = NO_INDEX
         self._set_mover_rotation_control(data=data, idx_mover=idx_mover, attached=True)
 
@@ -226,9 +229,14 @@ class DockingHandover:
         :param data: mjData of the MuJoCo environment
         :param idx_magbot: the index of the MagBot
         :param idx_c: the index of the connection (the rail mount must be carried by a mover)
-        :param idx_station: the index of the station
+        :param idx_station: the integer index of the station (0 <= idx_station < num_stations; NO_INDEX is not allowed)
         :return: the index of the detached mover
         """
+        assert 0 <= idx_magbot < self.num_magbots, 'MagBot index out of range'
+        assert 0 <= idx_c < self.num_connections, 'connection index out of range'
+        assert isinstance(idx_station, (int, np.integer)) and not isinstance(idx_station, bool), 'station index must be an integer'
+        assert 0 <= idx_station < self.num_stations, 'station index out of range'
+        assert self.magbots.connections_carried[idx_magbot, idx_c], f'no mover is attached to connection {idx_c} of MagBot {idx_magbot}'
         self._set_station_weld_relpose(model=model, data=data, idx_magbot=idx_magbot, idx_c=idx_c, idx_station=idx_station)
         data.eq_active[self.eq_ids_station_weld[idx_magbot, idx_c, idx_station]] = 1
         idx_mover = self.magbots.detach_mover(data=data, idx_magbot=idx_magbot, idx_c=idx_c)

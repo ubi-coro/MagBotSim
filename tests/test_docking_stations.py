@@ -1,4 +1,5 @@
 from copy import deepcopy
+from contextlib import contextmanager
 from pathlib import Path
 import re
 
@@ -241,6 +242,32 @@ def _joint_masks_c(handover: DockingHandover) -> np.ndarray:
     return np.array([controller.joint_mask[5] for controller in handover.impedance_controllers])
 
 
+@contextmanager
+def _unchanged_handover_state(handover: DockingHandover, model: mujoco.MjModel, data: mujoco.MjData):
+    """Assert that a rejected handover preserves welds, assignments and controller state."""
+
+    def snapshot():
+        return [
+            value.copy()
+            for value in (
+                model.eq_data,
+                data.eq_active,
+                data.ctrl,
+                handover.connection_station_indices,
+                handover.magbots.connection_mover_indices,
+                handover.magbots.integral_term,
+                handover.magbots._connections_attached_at_runtime,
+                handover.magbots._connection_newly_attached,
+                *(controller.joint_mask for controller in handover.impedance_controllers),
+            )
+        ]
+
+    before = snapshot()
+    yield
+    for actual, expected in zip(snapshot(), before, strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+
 @pytest.mark.parametrize('magbot_class', [GripperMagBotsAPM4330, SixDPlatformMagBotsAPM4330])
 @pytest.mark.parametrize('use_proxies', [False, True])
 def test_model(magbot_class: type, use_proxies: bool) -> None:
@@ -343,7 +370,8 @@ def test_park_all(scene) -> None:
     assert np.array_equal(_station_weld_active(handover, data), indices[0] == 0)
 
 
-def test_pick_up_and_put_back(scene) -> None:
+@pytest.mark.parametrize('index_type', [int, np.int32, np.int64])
+def test_pick_up_and_put_back(scene, index_type) -> None:
     """Explicit pick-up and put-back switch the welds, the attachments and the rotation control of the movers."""
     handover, model, data = scene
     magbots = handover.magbots
@@ -360,12 +388,70 @@ def test_pick_up_and_put_back(scene) -> None:
     with pytest.raises(AssertionError):  # the rail mount is not parked anymore
         handover.pick_up(data=data, idx_mover=0, idx_magbot=0, idx_c=idx_c)
 
-    assert handover.put_back(model=model, data=data, idx_magbot=0, idx_c=idx_c, idx_station=0) == idx_mover
+    assert handover.put_back(model=model, data=data, idx_magbot=0, idx_c=idx_c, idx_station=index_type(0)) == idx_mover
     assert handover.connections_parked.all()
     assert _station_weld_active(handover, data).all()
     assert not data.eq_active[magbots.eq_ids_mover_weld].any()
     assert not magbots.connections_carried.any()
     assert (_joint_masks_c(handover) == 1).all()
+
+
+def test_pick_up_requires_free_mover_without_mutating_state(scene) -> None:
+    """An occupied mover must not release a second rail mount from its station when pick-up is rejected."""
+    handover, model, data = scene
+    _dock(handover, model, data, idx_mover=0, idx_c=0)
+    handover.pick_up(data=data, idx_mover=0, idx_magbot=0, idx_c=0)
+    data.ctrl[:] = 0.25
+    handover.magbots.integral_term[:] = 0.125
+    with _unchanged_handover_state(handover, model, data), pytest.raises(AssertionError, match='already attached'):
+        handover.pick_up(data=data, idx_mover=0, idx_magbot=0, idx_c=1)
+
+
+def test_put_back_requires_carried_connection_without_mutating_state(scene) -> None:
+    """A connection without a mover must not acquire a station weld when put-back is rejected."""
+    handover, model, data = scene
+    indices = np.zeros((1, handover.num_connections), dtype=int)
+    indices[0, 0] = NO_INDEX
+    handover.park_all(model=model, data=data, connection_station_indices=indices)
+    data.ctrl[:] = 0.25
+    with _unchanged_handover_state(handover, model, data), pytest.raises(AssertionError, match='no mover is attached'):
+        handover.put_back(model=model, data=data, idx_magbot=0, idx_c=0, idx_station=0)
+
+
+@pytest.mark.parametrize(
+    ('operation', 'argument'),
+    [('pick_up', 'idx_mover'), ('pick_up', 'idx_magbot'), ('pick_up', 'idx_c'), ('put_back', 'idx_magbot'), ('put_back', 'idx_c')],
+)
+@pytest.mark.parametrize('invalid_index', [-1, None], ids=['negative', 'upper_bound'])
+def test_handover_rejects_invalid_indices_without_mutating_state(scene, operation, argument, invalid_index) -> None:
+    """Reject invalid mover and connection indices before touching any weld or controller."""
+    handover, model, data = scene
+    args = dict(data=data, idx_magbot=0, idx_c=0)
+    if operation == 'pick_up':
+        args['idx_mover'] = 0
+    else:
+        _dock(handover, model, data, idx_mover=0, idx_c=0)
+        handover.pick_up(data=data, idx_mover=0, idx_magbot=0, idx_c=0)
+        args.update(model=model, idx_station=0)
+    limits = dict(idx_mover=handover.magbots.num_movers, idx_magbot=handover.num_magbots, idx_c=handover.num_connections)
+    args[argument] = limits[argument] if invalid_index is None else invalid_index
+    data.ctrl[:] = 0.25
+    with _unchanged_handover_state(handover, model, data), pytest.raises(AssertionError, match='index out of range'):
+        getattr(handover, operation)(**args)
+
+
+@pytest.mark.parametrize('idx_station', [-2, -1, None, 0.0, 0.5, True, np.bool_(False)])
+def test_put_back_rejects_invalid_station_index_without_mutating_state(scene, idx_station) -> None:
+    """Reject negative, out-of-range and non-integer stations instead of aliasing another station or NO_INDEX."""
+    handover, model, data = scene
+    _dock(handover, model, data, idx_mover=0, idx_c=0)
+    handover.pick_up(data=data, idx_mover=0, idx_magbot=0, idx_c=0)
+    if idx_station is None:
+        idx_station = handover.num_stations
+    data.ctrl[:] = 0.25
+    handover.magbots.integral_term[:] = 0.125
+    with _unchanged_handover_state(handover, model, data), pytest.raises(AssertionError, match='station index'):
+        handover.put_back(model=model, data=data, idx_magbot=0, idx_c=0, idx_station=idx_station)
 
 
 def test_park_all_resets_attachments_and_rotation_control(scene) -> None:
