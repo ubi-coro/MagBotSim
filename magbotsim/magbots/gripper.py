@@ -356,6 +356,10 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         connection yaw by multiples of 2*pi, i.e. the mover set yaw can be specified as wrapped angle until the mover is attached, but must
         be continuous afterwards (e.g. as returned by ``gripperSetPose2MoverSetPose``).
 
+        All input arrays use environment mover indices: row i belongs to mover i, including free movers. Here, ``num_movers`` is the
+        total number of movers in the environment. With exactly three movers per gripper and no additional movers,
+        ``num_movers = num_magbots*3``, giving the shapes ``(num_magbots*3,6)`` and ``(num_magbots*3,7)`` below.
+
         :param model: mjModel of the MuJoCo environment
         :param data: mjData of the MuJoCo environment
         :param mover_poses_d: the desired mover poses (rotation specified as Euler angles (xyz) in rad), [idx_mover,:]: pose of mover
