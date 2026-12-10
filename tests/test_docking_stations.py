@@ -169,12 +169,15 @@ def _build_model(parts: dict, station, handover_xml: str, proxies, actuators: st
 
 
 def _make_model(
-    magbot_class: type, proxies: DockingCollisionProxiesAPM4330 | None = None, controller_joint_mask: np.ndarray | None = None
+    magbot_class: type,
+    proxies: DockingCollisionProxiesAPM4330 | None = None,
+    controller_joint_mask: np.ndarray | None = None,
+    station_yaw: float = STATION_YAW,
 ):
     """Create a MagBot (dynamic mode) in a docking station, an impedance controller per mover and the handover handler."""
     num_movers = NUM_MOVERS[magbot_class]
     magbots = magbot_class(num_magbots=1, num_movers=num_movers, cycle_time=CYCLE_TIME, station_proxies=proxies)
-    station = STATION_CLASSES[magbot_class](pos=STATION_POS, yaw=STATION_YAW)
+    station = STATION_CLASSES[magbot_class](pos=STATION_POS, yaw=station_yaw)
     parts = _magbot_xml_strings(magbots, station, {'custom_mover_body_xml_str_list': [None] * num_movers})
     magbot_actuators = magbots.generate_actuator_xml_strings()
     # the impedance controllers require a model to generate their actuators
@@ -275,11 +278,14 @@ def _unchanged_handover_state(handover: DockingHandover, model: mujoco.MjModel, 
 
 @pytest.mark.parametrize('magbot_class', [GripperMagBotsAPM4330, SixDPlatformMagBotsAPM4330])
 @pytest.mark.parametrize('use_proxies', [False, True])
-def test_model(magbot_class: type, use_proxies: bool) -> None:
+@pytest.mark.parametrize('station_yaw', [STATION_YAW, 0.0, np.pi / 2])
+def test_model(magbot_class: type, use_proxies: bool, station_yaw: float) -> None:
     """The model with the MagBot generated in the station compiles with and without collision proxies. The rail mounts are located
-    exactly at the nominal mover positions of the station (default configuration of the MagBot), and all station welds are inactive.
+    exactly at the nominal mover positions for each station yaw, and can be parked without attaching movers.
     """
-    handover, model = _make_model(magbot_class, proxies=DockingCollisionProxiesAPM4330() if use_proxies else None)
+    handover, model = _make_model(
+        magbot_class, proxies=DockingCollisionProxiesAPM4330() if use_proxies else None, station_yaw=station_yaw
+    )
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
 
@@ -298,6 +304,12 @@ def test_model(magbot_class: type, use_proxies: bool) -> None:
         model.geom(i).name for i in range(model.ngeom) if model.geom(i).name.startswith(DockingCollisionProxiesAPM4330.PROXY_NAME_PREFIX)
     ]
     assert any('_pins_' in name for name in pin_geoms) == use_proxies
+
+    handover.park_all(model, data, np.zeros((1, handover.num_connections), dtype=int))
+    assert handover.connections_parked.all()
+    assert data.eq_active[handover.eq_ids_station_weld].all()
+    assert not handover.magbots.connections_carried.any()
+    assert not data.eq_active[handover.magbots.eq_ids_mover_weld].any()
 
 
 def _proxy_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> set[tuple[str, str]]:

@@ -423,12 +423,17 @@ class GripperMagBotsAPM4330(CouplableMagBots):
         :param custom_model_xml_strings: the current ``custom_model_xml_strings``-dict which is modified by this method
         :param initial_yaw: the initial rotation of the MagBots about the z-axis at connection 0 [rad], defaults to None (no rotation).
             Shape: (num_magbots,)
+            Nonzero angles are only allowed without initial mover assignments (dynamic mode), e.g. for a rotated station start.
+            Initially coupled MagBots require exactly zero angles; full turns such as 2*pi are rejected as well.
         :return: the modified ``custom_model_xml_strings``-dict
+        :raises ValueError: if any initial yaw is nonzero while movers are assigned at initialization. The XML dictionary is not modified.
         """
         assert initial_pos_xyz_mover_c0.shape == (self.num_magbots, 3)
         if initial_yaw is None:
             initial_yaw = np.zeros(self.num_magbots)
         assert initial_yaw.shape == (self.num_magbots,)
+        if not self.dynamic_mover_coupling and np.any(initial_yaw != 0.0):
+            raise ValueError('initial_yaw must be zero for initially coupled MagBots; nonzero angles require dynamic mover coupling.')
 
         if custom_model_xml_strings is None:
             custom_model_xml_strings = {}

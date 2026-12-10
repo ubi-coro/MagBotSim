@@ -92,6 +92,46 @@ def test_dynamic_mode(magbot_class: type) -> None:
     assert not magbots.connections_carried.any()
 
 
+@pytest.fixture(params=[GripperMagBotsAPM4330, SixDPlatformMagBotsAPM4330], ids=['gripper', 'platform'])
+def initially_coupled_magbots(request):
+    cls = request.param
+    names = ['c0', 'c1', 'c2'] if cls is GripperMagBotsAPM4330 else ['a', 'b']
+    return cls(
+        num_magbots=2,
+        num_movers=2 * cls.NUM_CONNECTIONS,
+        **{f'indices_mover_{name}': np.array([idx_c, idx_c + cls.NUM_CONNECTIONS]) for idx_c, name in enumerate(names)},
+    )
+
+
+def test_initially_coupled_magbots_accept_default_and_zero_yaw(initially_coupled_magbots) -> None:
+    magbots = initially_coupled_magbots
+    positions = np.zeros((magbots.num_magbots, 3))
+    default_xml = magbots.generate_magbot_xml_strings(
+        positions, {'custom_mover_body_xml_str_list': [None] * magbots.num_movers}, initial_yaw=None
+    )
+    zero_xml = magbots.generate_magbot_xml_strings(
+        positions, {'custom_mover_body_xml_str_list': [None] * magbots.num_movers}, initial_yaw=np.zeros(magbots.num_magbots)
+    )
+    assert zero_xml == default_xml
+    assert default_xml['custom_outworldbody_xml_str'].count('active="true"') == magbots.num_movers
+
+
+@pytest.mark.parametrize('yaw', [np.deg2rad(30.0), np.deg2rad(-30.0), 1e-12, 2 * np.pi])
+@pytest.mark.parametrize('idx_magbot', [0, 1])
+def test_initially_coupled_magbots_reject_nonzero_yaw_without_mutating_xml(initially_coupled_magbots, yaw, idx_magbot) -> None:
+    magbots = initially_coupled_magbots
+    initial_yaw = np.zeros(magbots.num_magbots)
+    initial_yaw[idx_magbot] = yaw
+    parts = {
+        'custom_mover_body_xml_str_list': ['<body name="existing_adapter"/>'] + [None] * (magbots.num_movers - 1),
+        'custom_worldbody_xml_str': '<body name="existing_body"/>',
+    }
+    before = deepcopy(parts)
+    with pytest.raises(ValueError, match='initial_yaw must be zero for initially coupled MagBots'):
+        magbots.generate_magbot_xml_strings(np.zeros((magbots.num_magbots, 3)), parts, initial_yaw=initial_yaw)
+    assert parts == before
+
+
 def test_invalid_mode_arguments() -> None:
     indices = np.array([0])
     with pytest.raises(AssertionError):
