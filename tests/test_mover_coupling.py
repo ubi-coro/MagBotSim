@@ -482,6 +482,55 @@ def headless_example_envs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures('headless_example_envs')
+@pytest.mark.parametrize('example', ['gripper', 'gripper_application', 'platform', 'platform_application'])
+def test_examples_preserve_impedance_yaw_actuators_after_reload(example) -> None:
+    from magbotsim.envs_without_rl_api.magbots.gripper_example_env import GripperMagBotExampleEnv
+    from magbotsim.envs_without_rl_api.magbots.gripper_application_example import GripperMagBotApplicationExampleEnv
+    from magbotsim.envs_without_rl_api.magbots.sixD_platform_example_env import SixDPlatformMagBotExampleEnv
+    from magbotsim.envs_without_rl_api.magbots.sixD_platform_application_example_env import SixDPlatformMagBotApplicationExampleEnv
+
+    cls = {
+        'gripper': GripperMagBotExampleEnv,
+        'gripper_application': GripperMagBotApplicationExampleEnv,
+        'platform': SixDPlatformMagBotExampleEnv,
+        'platform_application': SixDPlatformMagBotApplicationExampleEnv,
+    }[example]
+    env = cls()
+    try:
+        for reload in (False, True):
+            if reload:
+                env.reload_model(env.initial_mover_start_xy_pos.copy())
+            magbots = env.magbots if hasattr(env, 'magbots') else env.magbot
+            mover_qpos = env.get_mover_qpos(mover_names=env.mover_names, add_noise=False)
+            for idx_magbot, movers in enumerate(magbots.initial_connection_mover_indices):
+                for idx_c, idx_mover in enumerate(movers):
+                    controller = env.impedance_controllers[idx_mover]
+                    np.testing.assert_array_equal(controller.joint_mask, [1, 1, 1, 1, 1, 0])
+                    yaw_id = env.model.actuator(controller.actuator_names[5]).id
+                    assert controller.actuator_ids[5] == yaw_id
+                    assert env.data.ctrl[yaw_id] == 0.0
+
+                    magbots.detach_mover(env.data, idx_magbot=idx_magbot, idx_c=idx_c)
+                    controller.set_joint_mask(np.ones(6, dtype=bool), data=env.data)
+                    env.data.ctrl[:] = 0.125
+                    previous_ctrl = env.data.ctrl.copy()
+                    controller.update(
+                        env.model,
+                        env.data,
+                        mover_qpos[idx_mover, :3] - [0.0, 0.0, controller.mover_half_height],
+                        np.array([np.cos(0.1), 0.0, 0.0, np.sin(0.1)]),
+                    )
+                    assert abs(env.data.ctrl[yaw_id]) > 0.0
+                    other_ids = np.setdiff1d(np.arange(env.model.nu), controller.actuator_ids)
+                    np.testing.assert_array_equal(env.data.ctrl[other_ids], previous_ctrl[other_ids])
+                    controller.set_joint_mask(np.array([1, 1, 1, 1, 1, 0]), data=env.data)
+                    assert env.data.ctrl[yaw_id] == 0.0
+                    env.data.ctrl[:] = 0.0
+    finally:
+        env.close()
+
+
+@pytest.mark.usefixtures('headless_example_envs')
 def test_static_mode_gripper_example_env_follows_setpose() -> None:
     from magbotsim.envs_without_rl_api.magbots.gripper_example_env import GripperMagBotExampleEnv
 

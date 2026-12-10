@@ -62,7 +62,7 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
                 model=self.model,
                 mover_joint_name=self.mover_joint_names[mover_idx],
                 mover_half_height=self.mover_size[mover_idx, 2],
-                joint_mask=np.array([1, 1, 1, 1, 1, 0]),
+                joint_mask=np.ones(6, dtype=bool),
                 translational_stiffness=np.array([60.0, 60.0, 50.0]),
                 rotational_stiffness=np.array([1.0, 1.0, 5.0]),
             )
@@ -100,6 +100,8 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
             actuator_lines = ['\n\n\t<actuator>']
             # mover actuators
             for idx_mover in range(0, self.num_movers):
+                # Include yaw actuators even while the MagBots control the movers' yaw.
+                self.impedance_controllers[idx_mover].set_joint_mask(np.ones(6, dtype=bool))
                 actuator_lines.append(self.impedance_controllers[idx_mover].generate_actuator_xml_string(idx_mover=idx_mover))
             # MagBot platform and mover c actuators
             actuator_lines.append(self.magbot.generate_actuator_xml_strings())
@@ -232,6 +234,7 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
         self.update_cached_mover_mujoco_data()
         for idx_mover in range(0, self.num_movers):
             self.impedance_controllers[idx_mover].update_cached_mujoco_data(self.model)
+            self.impedance_controllers[idx_mover].set_joint_mask(np.array([1, 1, 1, 1, 1, 0]), data=self.data)
         self.magbot.update_cached_mujoco_data(self.model)
 
         # product joint

@@ -80,7 +80,7 @@ Write the following code in ``magbot_example_env.py``:
                     model=self.model,
                     mover_joint_name=self.mover_joint_names[mover_idx],
                     mover_half_height=self.mover_size[mover_idx, 2],
-                    joint_mask=np.array([1, 1, 1, 1, 1, 0]),
+                    joint_mask=np.ones(6, dtype=bool),
                     translational_stiffness=np.array([100.0, 100.0, 10.0]),
                     rotational_stiffness=np.array([1.0, 1.0, 5.0]),
                 )
@@ -125,6 +125,8 @@ As usual, we customize the MuJoCo model by using the ``_custom_xml_string_callba
             actuator_lines = ['\n\n\t<actuator>']
             # mover actuators
             for idx_mover in range(0, self.num_movers):
+                # Include yaw actuators even while the MagBots control the movers' yaw.
+                self.impedance_controllers[idx_mover].set_joint_mask(np.ones(6, dtype=bool))
                 actuator_lines.append(self.impedance_controllers[idx_mover].generate_actuator_xml_string(idx_mover=idx_mover))
             # MagBot platform and mover c actuators
             actuator_lines.append(self.magbots.generate_actuator_xml_strings())
@@ -158,6 +160,7 @@ As usual, we customize the MuJoCo model by using the ``_custom_xml_string_callba
         self.update_cached_mover_mujoco_data()
         for idx_mover in range(0, self.num_movers):
             self.impedance_controllers[idx_mover].update_cached_mujoco_data(self.model)
+            self.impedance_controllers[idx_mover].set_joint_mask(np.array([1, 1, 1, 1, 1, 0]), data=self.data)
         self.magbots.update_cached_mujoco_data(self.model)
 
         # render the environment after reloading
@@ -173,6 +176,13 @@ Additionally, add the following code at the end of ``SixDPlatformMagBotExampleEn
 
     # reload model to add MagBots and actuators
     self.reload_model(mover_start_xy_pos=self.initial_mover_start_xy_pos)
+
+The impedance controllers generate actuators for all six mover axes, including yaw. After the model is compiled, their masks disable
+yaw control because all movers in this example are initially coupled and the MagBots control their yaw. If a mover is detached,
+enable its impedance yaw control with ``set_joint_mask(np.ones(6, dtype=bool), data=self.data)``. Disable it again when the mover is
+attached. The yaw actuator must already exist in the model; changing the mask cannot create it. In dynamic coupling mode,
+``DockingHandover`` switches these masks during station handovers when supplied with the impedance controllers
+(see :ref:`reconfigurability_api_reference`).
 
 Controlling the MagBots
 -----------------------

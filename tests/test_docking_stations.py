@@ -168,7 +168,9 @@ def _build_model(parts: dict, station, handover_xml: str, proxies, actuators: st
     return mujoco.MjModel.from_xml_string(xml)
 
 
-def _make_model(magbot_class: type, proxies: DockingCollisionProxiesAPM4330 | None = None):
+def _make_model(
+    magbot_class: type, proxies: DockingCollisionProxiesAPM4330 | None = None, controller_joint_mask: np.ndarray | None = None
+):
     """Create a MagBot (dynamic mode) in a docking station, an impedance controller per mover and the handover handler."""
     num_movers = NUM_MOVERS[magbot_class]
     magbots = magbot_class(num_magbots=1, num_movers=num_movers, cycle_time=CYCLE_TIME, station_proxies=proxies)
@@ -182,7 +184,7 @@ def _make_model(magbot_class: type, proxies: DockingCollisionProxiesAPM4330 | No
             model=model,
             mover_joint_name=f'mover_joint_{i}',
             mover_half_height=MOVER_HALF_HEIGHT,
-            joint_mask=DockingHandover.JOINT_MASK_FREE.copy(),
+            joint_mask=DockingHandover.JOINT_MASK_FREE.copy() if controller_joint_mask is None else controller_joint_mask,
         )
         for i in range(num_movers)
     ]
@@ -410,6 +412,56 @@ def test_pick_up_requires_free_mover_without_mutating_state(scene) -> None:
     handover.magbots.integral_term[:] = 0.125
     with _unchanged_handover_state(handover, model, data), pytest.raises(AssertionError, match='already attached'):
         handover.pick_up(data=data, idx_mover=0, idx_magbot=0, idx_c=1)
+
+
+@pytest.mark.parametrize('magbot_class', [GripperMagBotsAPM4330, SixDPlatformMagBotsAPM4330])
+@pytest.mark.parametrize('missing_axis', range(5), ids=['x', 'y', 'z', 'a', 'b'])
+def test_pick_up_rejects_missing_actuator_without_mutating_state(magbot_class, missing_axis) -> None:
+    mask = DockingHandover.JOINT_MASK_FREE.copy()
+    mask[missing_axis] = 0
+    handover, model = _make_model(magbot_class, controller_joint_mask=mask)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    # Park without switching the deliberately incomplete controllers, then test pickup.
+    controllers = handover.impedance_controllers
+    handover.impedance_controllers = None
+    handover.park_all(model, data, np.zeros((1, handover.num_connections), dtype=int))
+    handover.impedance_controllers = controllers
+    _dock(handover, model, data, idx_mover=0, idx_c=0)
+    data.ctrl[:] = 0.25
+    handover.magbots.integral_term[:] = 0.125
+
+    with _unchanged_handover_state(handover, model, data), pytest.raises(ValueError, match='no actuators were generated'):
+        handover.pick_up(data=data, idx_mover=0, idx_magbot=0, idx_c=0)
+
+
+@pytest.mark.parametrize('magbot_class', [GripperMagBotsAPM4330, SixDPlatformMagBotsAPM4330])
+def test_put_back_rejects_missing_yaw_actuator_without_mutating_state(magbot_class) -> None:
+    handover, model = _make_model(magbot_class, controller_joint_mask=DockingHandover.JOINT_MASK_ATTACHED)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    controllers = handover.impedance_controllers
+    handover.impedance_controllers = None
+    handover.park_all(model, data, np.zeros((1, handover.num_connections), dtype=int))
+    handover.impedance_controllers = controllers
+    _dock(handover, model, data, idx_mover=0, idx_c=0)
+    handover.pick_up(data=data, idx_mover=0, idx_magbot=0, idx_c=0)
+    data.ctrl[:] = 0.25
+    handover.magbots.integral_term[:] = 0.125
+
+    with _unchanged_handover_state(handover, model, data), pytest.raises(ValueError, match='no actuators were generated'):
+        handover.put_back(model=model, data=data, idx_magbot=0, idx_c=0, idx_station=0)
+
+
+@pytest.mark.parametrize('magbot_class', [GripperMagBotsAPM4330, SixDPlatformMagBotsAPM4330])
+def test_park_all_rejects_missing_yaw_actuator_without_mutating_state(magbot_class) -> None:
+    handover, model = _make_model(magbot_class, controller_joint_mask=DockingHandover.JOINT_MASK_ATTACHED)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    data.ctrl[:] = 0.25
+
+    with _unchanged_handover_state(handover, model, data), pytest.raises(ValueError, match='no actuators were generated'):
+        handover.park_all(model, data, np.zeros((1, handover.num_connections), dtype=int))
 
 
 def test_put_back_requires_carried_connection_without_mutating_state(scene) -> None:

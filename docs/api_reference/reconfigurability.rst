@@ -41,6 +41,11 @@ Create an instance of the concrete station class for each station in the environ
 handover detection, separate from the mechanical clearance ``DockingCollisionProxiesAPM4330.tol``. The environment supplies the mover
 motion commands; the handover class switches attachments as those commands are executed.
 
+When passing impedance controllers to ``DockingHandover``, generate their actuator XML with all six axes enabled. A free mover needs
+impedance yaw control; for a carried mover, the MagBot takes over yaw. The handover handler switches the control masks accordingly.
+Changing a mask does not create missing actuators. ``park_all()``, ``pick_up()`` and ``put_back()`` reject incompatible masks before
+changing welds, assignments or controller state.
+
 Movement and attachment terms
 -----------------------------
 

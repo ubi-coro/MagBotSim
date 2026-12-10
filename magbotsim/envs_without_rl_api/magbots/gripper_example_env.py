@@ -61,9 +61,9 @@ class GripperMagBotExampleEnv(BasicMagBotEnv):
                 model=self.model,
                 mover_joint_name=self.mover_joint_names[mover_idx],
                 mover_half_height=self.mover_size[mover_idx, 2],
-                joint_mask=np.array([1, 1, 1, 1, 1, 0]),
+                joint_mask=np.ones(6, dtype=bool),
                 translational_stiffness=np.array([150.0, 150.0, 10.0]),
-                rotational_stiffness=np.array([5.0, 5.0, 0.0]),
+                rotational_stiffness=np.array([5.0, 5.0, 1.0]),
             )
             for mover_idx in range(self.num_movers)
         ]
@@ -100,6 +100,8 @@ class GripperMagBotExampleEnv(BasicMagBotEnv):
             # add actuators
             actuator_lines = ['\n\n\t<actuator>']
             for idx_mover in range(0, self.num_movers):
+                # Include yaw actuators even while the MagBots control the movers' yaw.
+                self.impedance_controllers[idx_mover].set_joint_mask(np.ones(6, dtype=bool))
                 actuator_lines.append(self.impedance_controllers[idx_mover].generate_actuator_xml_string(idx_mover=idx_mover))
             # MagBot gripper and mover c actuators
             actuator_lines.append(self.magbots.generate_actuator_xml_strings())
@@ -133,6 +135,7 @@ class GripperMagBotExampleEnv(BasicMagBotEnv):
         self.update_cached_mover_mujoco_data()
         for idx_mover in range(0, self.num_movers):
             self.impedance_controllers[idx_mover].update_cached_mujoco_data(self.model)
+            self.impedance_controllers[idx_mover].set_joint_mask(np.array([1, 1, 1, 1, 1, 0]), data=self.data)
         self.magbots.update_cached_mujoco_data(self.model)
 
         # render the environment after reloading

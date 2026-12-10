@@ -192,6 +192,10 @@ class DockingHandover:
         assert connection_station_indices.shape == (self.num_magbots, self.num_connections)
         assert ((connection_station_indices >= NO_INDEX) & (connection_station_indices < self.num_stations)).all()
         assert not (self.magbots.connections_carried & (connection_station_indices != NO_INDEX)).any(), 'a parked rail mount is carried'
+        if self.impedance_controllers is not None:
+            for idx_mover, attachment in enumerate(self.magbots.get_mover_attachments()):
+                joint_mask = self.JOINT_MASK_ATTACHED if attachment is not None else self.JOINT_MASK_FREE
+                self.impedance_controllers[idx_mover].validate_joint_mask(joint_mask)
         self.connection_station_indices = connection_station_indices.astype(int, copy=True)
         data.eq_active[self.eq_ids_station_weld.flatten()] = 0
         for idx_magbot, idx_c in zip(*np.nonzero(self.connections_parked), strict=True):
@@ -214,6 +218,9 @@ class DockingHandover:
         assert 0 <= idx_magbot < self.num_magbots, 'MagBot index out of range'
         assert 0 <= idx_c < self.num_connections, 'connection index out of range'
         assert self.connections_parked[idx_magbot, idx_c], f'connection {idx_c} of MagBot {idx_magbot} is not parked'
+        assert 0 <= idx_mover < self.magbots.num_movers, 'mover index out of range'
+        if self.impedance_controllers is not None:
+            self.impedance_controllers[idx_mover].validate_joint_mask(self.JOINT_MASK_ATTACHED)
         idx_station = self.connection_station_indices[idx_magbot, idx_c]
         # attach_mover validates the mover and connection before changing state; keep the station weld until it succeeds.
         self.magbots.attach_mover(data=data, idx_mover=idx_mover, idx_magbot=idx_magbot, idx_c=idx_c)
@@ -237,6 +244,9 @@ class DockingHandover:
         assert isinstance(idx_station, (int, np.integer)) and not isinstance(idx_station, bool), 'station index must be an integer'
         assert 0 <= idx_station < self.num_stations, 'station index out of range'
         assert self.magbots.connections_carried[idx_magbot, idx_c], f'no mover is attached to connection {idx_c} of MagBot {idx_magbot}'
+        idx_mover = self.magbots.connection_mover_indices[idx_magbot, idx_c]
+        if self.impedance_controllers is not None:
+            self.impedance_controllers[idx_mover].validate_joint_mask(self.JOINT_MASK_FREE)
         self._set_station_weld_relpose(model=model, data=data, idx_magbot=idx_magbot, idx_c=idx_c, idx_station=idx_station)
         data.eq_active[self.eq_ids_station_weld[idx_magbot, idx_c, idx_station]] = 1
         idx_mover = self.magbots.detach_mover(data=data, idx_magbot=idx_magbot, idx_c=idx_c)
