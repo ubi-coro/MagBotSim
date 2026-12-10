@@ -137,6 +137,8 @@ class MoverImpedanceController:
             longer controlled are set to zero, since ``update()`` only sets the controls of the controlled DoFs. Requires
             ``update_cached_mujoco_data()``.
         """
+        assert new_joint_mask.shape == (6,)
+        assert (np.bitwise_or(new_joint_mask == 0, new_joint_mask == 1)).all()
         new_joint_mask = new_joint_mask.astype(np.bool)
         if data is not None:
             # the DoFs that were controlled so far have actuators (see above)
