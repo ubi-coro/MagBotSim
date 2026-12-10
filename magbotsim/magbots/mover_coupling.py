@@ -3,8 +3,9 @@ from mujoco import MjData, MjModel
 
 from magbotsim.utils.rotations_utils import ContinuousYawExtractor
 
-# entry of an index array that does not refer to any object, e.g. a connection without a mover in ``connection_mover_indices``. Use the
-# boolean mask ``connections_carried`` or ``get_mover_attachments()`` instead of comparing with this value.
+# entry of an index array that does not refer to any object, e.g. a connection without a mover in ``connection_mover_indices`` or a
+# rail mount not parked in any station in ``DockingHandover.connection_station_indices``. Use the boolean masks (``connections_carried``,
+# ``DockingHandover.connections_parked``) or ``get_mover_attachments()`` instead of comparing with this value.
 NO_INDEX = -1
 
 

@@ -80,7 +80,7 @@ Write the following code in ``magbot_example_env.py``:
                     model=self.model,
                     mover_joint_name=self.mover_joint_names[mover_idx],
                     mover_half_height=self.mover_size[mover_idx, 2],
-                    joint_mask=np.array([1, 1, 1, 1, 1, 0]),
+                    joint_mask=np.ones(6, dtype=bool),
                     translational_stiffness=np.array([100.0, 100.0, 10.0]),
                     rotational_stiffness=np.array([1.0, 1.0, 5.0]),
                 )
@@ -97,10 +97,14 @@ As usual, we customize the MuJoCo model by using the ``_custom_xml_string_callba
 
 .. code-block:: python
 
-    def _custom_xml_string_callback(self, custom_model_xml_strings: dict[str, str] | None = None) -> dict[str, str]:
+    def _custom_xml_string_callback(
+        self, custom_model_xml_strings: dict[str, str] | None = None, mover_start_xy_pos: np.ndarray | None = None
+    ) -> dict[str, str]:
         """Add the MagBots and actuators for the movers to the MuJoCo model by modifying the ``custom_model_xml_strings``-dict.
 
         :param custom_model_xml_strings: the current ``custom_model_xml_strings``-dict which is modified by this callback, defaults to None
+        :param mover_start_xy_pos: desired mover starting positions in the new model [m], shape (num_movers, 2). Required when
+            rebuilding the model with MagBots; defaults to None for the initial base-model construction without MagBots.
         :return: the modified ``custom_model_xml_strings``-dict
         """
         if custom_model_xml_strings is None:
@@ -108,7 +112,8 @@ As usual, we customize the MuJoCo model by using the ``_custom_xml_string_callba
             custom_model_xml_strings.update({'custom_mover_body_xml_str_list': [None] * self.num_movers})
 
         if hasattr(self, 'mover_joint_names'):
-            mover_qpos = self.get_mover_qpos(mover_names=self.mover_names, add_noise=False)
+            assert mover_start_xy_pos is not None, 'new mover positions are required when rebuilding the MagBots'
+            mover_positions = np.column_stack((mover_start_xy_pos, np.full(self.num_movers, self.initial_mover_zpos)))
             # generate custom model XML strings for the two MagBots
             self.magbots = SixDPlatformMagBotsAPM4330(
                 num_magbots=self.num_magbots,
@@ -118,13 +123,15 @@ As usual, we customize the MuJoCo model by using the ``_custom_xml_string_callba
                 cycle_time=self.cycle_time
             )
             custom_model_xml_strings = self.magbots.generate_magbot_xml_strings(
-                initial_pos_xyz_mover_b=mover_qpos[self.indices_mover_b, :3], custom_model_xml_strings=custom_model_xml_strings
+                initial_pos_xyz_mover_b=mover_positions[self.indices_mover_b], custom_model_xml_strings=custom_model_xml_strings
             )
 
             # add actuators
             actuator_lines = ['\n\n\t<actuator>']
             # mover actuators
             for idx_mover in range(0, self.num_movers):
+                # Include yaw actuators even while the MagBots control the movers' yaw.
+                self.impedance_controllers[idx_mover].set_joint_mask(np.ones(6, dtype=bool))
                 actuator_lines.append(self.impedance_controllers[idx_mover].generate_actuator_xml_string(idx_mover=idx_mover))
             # MagBot platform and mover c actuators
             actuator_lines.append(self.magbots.generate_actuator_xml_strings())
@@ -136,15 +143,18 @@ As usual, we customize the MuJoCo model by using the ``_custom_xml_string_callba
         return custom_model_xml_strings
 
     def reload_model(self, mover_start_xy_pos: np.ndarray) -> None:
-        """Rebuild the MuJoCo model and data, refresh cached IDs, and reset MagBot control state. 
-        The configured X separation of mover pairs (0, 1) and (2, 3) must be preserved.
+        """Rebuild the MuJoCo model and data, refresh cached IDs, and reset MagBot control state.
+        The configured X/Y separation of the movers assigned to each MagBot must be preserved.
 
         :param mover_start_xy_pos: a numpy array of shape (num_movers,2) containing the (x,y) starting positions of each mover
         """
-        assert np.allclose(mover_start_xy_pos[1, 0] - mover_start_xy_pos[0, 0], self.initial_mover_x_dist)
-        assert np.allclose(mover_start_xy_pos[3, 0] - mover_start_xy_pos[2, 0], self.initial_mover_x_dist)
+        assert np.allclose(
+            mover_start_xy_pos[self.indices_mover_b] - mover_start_xy_pos[self.indices_mover_a], [self.initial_mover_x_dist, 0.0]
+        )
         # generate a new model XML string
-        custom_model_xml_strings = self._custom_xml_string_callback(custom_model_xml_strings=self.custom_model_xml_strings_before_cb)
+        custom_model_xml_strings = self._custom_xml_string_callback(
+            custom_model_xml_strings=self.custom_model_xml_strings_before_cb, mover_start_xy_pos=mover_start_xy_pos
+        )
         model_xml_str = self.generate_model_xml_string(
             mover_start_xy_pos=mover_start_xy_pos, mover_goal_xy_pos=None, custom_xml_strings=custom_model_xml_strings
         )
@@ -157,6 +167,7 @@ As usual, we customize the MuJoCo model by using the ``_custom_xml_string_callba
         self.update_cached_mover_mujoco_data()
         for idx_mover in range(0, self.num_movers):
             self.impedance_controllers[idx_mover].update_cached_mujoco_data(self.model)
+            self.impedance_controllers[idx_mover].set_joint_mask(np.array([1, 1, 1, 1, 1, 0]), data=self.data)
         self.magbots.update_cached_mujoco_data(self.model)
 
         # render the environment after reloading
@@ -172,6 +183,13 @@ Additionally, add the following code at the end of ``SixDPlatformMagBotExampleEn
 
     # reload model to add MagBots and actuators
     self.reload_model(mover_start_xy_pos=self.initial_mover_start_xy_pos)
+
+The impedance controllers generate actuators for all six mover axes, including yaw. After the model is compiled, their masks disable
+yaw control because all movers in this example are initially coupled and the MagBots control their yaw. If a mover is detached,
+enable its impedance yaw control with ``set_joint_mask(np.ones(6, dtype=bool), data=self.data)``. Disable it again when the mover is
+attached. The yaw actuator must already exist in the model; changing the mask cannot create it. In dynamic coupling mode,
+``DockingHandover`` switches these masks during station handovers when supplied with the impedance controllers
+(see :ref:`reconfigurability_api_reference`).
 
 Controlling the MagBots
 -----------------------

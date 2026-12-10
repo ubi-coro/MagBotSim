@@ -81,6 +81,42 @@ def _simulate_rotation_step(rotational_stiffness: float, axis_idx: int, init_ang
     return np.array(errors)
 
 
+@pytest.mark.parametrize('with_data', [False, True])
+@pytest.mark.parametrize('missing_axis', range(6))
+def test_joint_mask_rejects_missing_actuator_without_mutation(missing_axis, with_data):
+    initial_mask = np.ones(6, dtype=bool)
+    initial_mask[missing_axis] = False
+    _, data, controller = _setup(joint_mask=initial_mask)
+    data.ctrl[:] = 0.25
+    new_mask = np.ones(6, dtype=bool)
+    new_mask[(missing_axis + 1) % 6] = False
+
+    with pytest.raises(ValueError, match='no actuators were generated'):
+        controller.set_joint_mask(new_mask, data=data if with_data else None)
+
+    np.testing.assert_array_equal(controller.joint_mask, initial_mask)
+    np.testing.assert_array_equal(data.ctrl, 0.25)
+
+
+def test_joint_mask_can_be_configured_before_xml_generation():
+    controller = MoverImpedanceController(_build_model(), 'mover_joint_0', MOVER_HALF_HEIGHT, joint_mask=np.array([1, 1, 1, 1, 1, 0]))
+    controller.set_joint_mask(np.ones(6))
+    model = _build_model(controller.generate_actuator_xml_string(0))
+    assert model.actuator('mover_actuator_c_0').id >= 0
+
+
+def test_yaw_control_can_be_disabled_and_restored_with_existing_actuator():
+    model, data, controller = _setup()
+    yaw_id = model.actuator('mover_actuator_c_0').id
+    data.ctrl[yaw_id] = 0.25
+    controller.set_joint_mask(np.array([1, 1, 1, 1, 1, 0]), data=data)
+    assert data.ctrl[yaw_id] == 0.0
+    controller.set_joint_mask(np.ones(6), data=data)
+    controller.update(model, data, MOVER_START_POS - [0.0, 0.0, MOVER_HALF_HEIGHT], _rotate_quat(np.array([0.0, 0.0, 1.0]), 0.2))
+    assert abs(data.ctrl[yaw_id]) > 0.0
+    np.testing.assert_allclose(np.delete(data.ctrl, yaw_id), 0.0, atol=1e-12)
+
+
 def test_mover_inertia_in_mover_frame():
     _, _, controller = _setup()
     assert np.allclose(controller.mover_inertia, MOVER_INERTIA_DIAG)

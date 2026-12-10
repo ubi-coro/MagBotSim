@@ -127,6 +127,26 @@ class MoverImpedanceController:
         # only the translational damping depends on the (additional) mass
         self.damping[:3, :3] = 2 * np.sqrt(self.stiffness[:3, :3] * mass)
 
+    def validate_joint_mask(self, new_joint_mask: np.ndarray) -> None:
+        """Check a control mask without changing the mask or actuator commands.
+
+        :param new_joint_mask: a numpy array of shape (6,) containing only 0 and 1 (1 for controlling a DoF).
+        :raises ValueError: if the mask enables a DoF omitted from the generated actuator XML.
+        """
+        assert new_joint_mask.shape == (6,)
+        assert (np.bitwise_or(new_joint_mask == 0, new_joint_mask == 1)).all()
+        if hasattr(self, 'actuator_names'):
+            missing_dofs = [
+                dof
+                for dof, enabled, name in zip(('x', 'y', 'z', 'a', 'b', 'c'), new_joint_mask, self.actuator_names, strict=True)
+                if enabled and not name
+            ]
+            if missing_dofs:
+                raise ValueError(
+                    f'Cannot enable DoFs {missing_dofs} for {self.mover_joint_name}: no actuators were generated for them. '
+                    'Generate actuator XML with all required DoFs enabled before restricting the control mask.'
+                )
+
     def set_joint_mask(self, new_joint_mask: np.ndarray, data: MjData | None = None):
         """Set a new joint mask to control only specified DoFs of a mover with this controller. Note that actuators only exist for the DoFs
         that were controlled when the actuator XML string was generated (see ``generate_actuator_xml_string()``), i.e. the new joint mask
@@ -136,9 +156,10 @@ class MoverImpedanceController:
         :param data: mjData of the MuJoCo environment, defaults to None. If specified, the controls of the actuators of DoFs that are no
             longer controlled are set to zero, since ``update()`` only sets the controls of the controlled DoFs. Requires
             ``update_cached_mujoco_data()``.
+        :raises ValueError: if the new mask enables a DoF omitted from the generated actuator XML. Generate actuators for all DoFs
+            needed during operation before restricting the control mask.
         """
-        assert new_joint_mask.shape == (6,)
-        assert (np.bitwise_or(new_joint_mask == 0, new_joint_mask == 1)).all()
+        self.validate_joint_mask(new_joint_mask)
         new_joint_mask = new_joint_mask.astype(np.bool)
         if data is not None:
             # the DoFs that were controlled so far have actuators (see above)

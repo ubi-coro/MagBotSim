@@ -15,9 +15,11 @@ env
 euler
 Franka
 gainprm
+geom
 geomgroup
 geoms
 Halbach
+handover
 idx
 initialise
 lh
@@ -55,6 +57,7 @@ qposadr
 quaternion
 quaternions
 qvel
+reconfigurability
 reconfigurable
 renderer
 renderers
@@ -73,6 +76,8 @@ subclassing
 th
 timestep
 translational
+undock
+undocking
 utils
 vectorized
 velo
