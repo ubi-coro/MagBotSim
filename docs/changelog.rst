@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a14 (2026-12-11)
+Pre-Release v1.4.0a15 (2026-12-11)
 ----------------------------------
 
 General
@@ -58,6 +58,7 @@ General
     handover between stations and movers via ``DockingHandover``, and optional collision proxies via ``station_proxies``.
     See :ref:`reconfigurability_api_reference`.
 13. Enable forward and inverse kinematics without creating a ``BasicMagBotEnv`` instance using the existing MagBot classes, with automatic Gripper finger calibration.
+14. Add model-free collision and rotation checks to ``BasicMagBotEnv``
 
 Bug Fixes
 ^^^^^^^^^

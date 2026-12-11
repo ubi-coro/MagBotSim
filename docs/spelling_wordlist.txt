@@ -18,6 +18,7 @@ gainprm
 geom
 geomgroup
 geoms
+getters
 Halbach
 handover
 idx
