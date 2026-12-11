@@ -283,9 +283,7 @@ def test_model(magbot_class: type, use_proxies: bool, station_yaw: float) -> Non
     """The model with the MagBot generated in the station compiles with and without collision proxies. The rail mounts are located
     exactly at the nominal mover positions for each station yaw, and can be parked without attaching movers.
     """
-    handover, model = _make_model(
-        magbot_class, proxies=DockingCollisionProxiesAPM4330() if use_proxies else None, station_yaw=station_yaw
-    )
+    handover, model = _make_model(magbot_class, proxies=DockingCollisionProxiesAPM4330() if use_proxies else None, station_yaw=station_yaw)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
 

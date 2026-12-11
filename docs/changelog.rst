@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a13 (2026-12-10)
+Pre-Release v1.4.0a14 (2026-12-11)
 ----------------------------------
 
 General
@@ -57,6 +57,7 @@ General
 12. Added docking stations for MagBot pick-up and put-back (``GripperMagBotAPM4330DockingStation``, ``SixDPlatformMagBotAPM4330DockingStation``),
     handover between stations and movers via ``DockingHandover``, and optional collision proxies via ``station_proxies``.
     See :ref:`reconfigurability_api_reference`.
+13. Enable forward and inverse kinematics without creating a ``BasicMagBotEnv`` instance using the existing MagBot classes, with automatic Gripper finger calibration.
 
 Bug Fixes
 ^^^^^^^^^

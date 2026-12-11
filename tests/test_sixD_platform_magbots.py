@@ -356,6 +356,22 @@ def _sample_platform_poses(magbots: SixDPlatformMagBotsAPM4330, z_m: float, rng:
     return poses
 
 
+def test_standalone_platform_kinematics(monkeypatch):
+    """Use FK/IK without an environment, simulation steps or mover assignments."""
+
+    def unexpected_simulation(*args, **kwargs):
+        pytest.fail('Standalone kinematics must not initialize or step a simulation.')
+
+    monkeypatch.setattr(magbotsim.BasicMagBotEnv, '__init__', unexpected_simulation)
+    monkeypatch.setattr(mujoco, 'mj_step', unexpected_simulation)
+    platform = SixDPlatformMagBotsAPM4330(num_magbots=1, num_movers=2)
+    poses = _sample_platform_poses(platform, MOVER_Z, np.random.default_rng(42))
+    movers = platform.platformSetPose2MoverSetPose(poses.copy(), mover_z_d=MOVER_Z)
+    actual = platform.moverSetPose2PlatformSetPose(movers)
+    assert movers.shape == (NUM_SAMPLES, 2, 6)
+    np.testing.assert_allclose(actual, poses, atol=1e-12, rtol=0)
+
+
 def test_platform_roundtrip_ik_fk(platform_magbots):
     """Verify that platform pose -> mover poses (IK) -> platform pose (FK) returns the original platform pose."""
     rng = np.random.default_rng(2)
