@@ -1,6 +1,24 @@
 Changelog
 =========
 
+Pre-Release v1.5.0a1 (2026-12-15)
+---------------------------------
+
+General
+^^^^^^^
+1. Updated ``StateBasedGlobalPushingEnv`` and its derived environments:
+    - Added ``get_mover_set_acc()`` to retrieve commanded mover accelerations.
+    - Updated observations to include desired accelerations when ``learn_jerk=True``.
+    - Updated dynamics limiting to use commanded velocities and accelerations.
+    - Implemented analytical braking distance calculations for C-axis rotation.
+
+
+Bug Fixes
+^^^^^^^^^
+1. Fixed bugs in ``StateBasedGlobalPushingEnv`` and its derived environments:
+    - Fixed incorrect C-axis actuator scaling and jerk integration in pushing environments.
+    - Fixed mover instability during C-axis rotation by decoupling yaw from the impedance controller.
+
 Release v1.4.0 (2026-12-14)
 ---------------------------
 
