@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.5.0a1 (2026-12-15)
+Pre-Release v1.5.0a2 (2026-12-15)
 ---------------------------------
 
 General
@@ -11,6 +11,10 @@ General
     - Updated observations to include desired accelerations when ``learn_jerk=True``.
     - Updated dynamics limiting to use commanded velocities and accelerations.
     - Implemented analytical braking distance calculations for C-axis rotation.
+2. Updated ``StateBasedStaticObstaclePushingEnv`` and ``LongHorizonGlobalTrajectoryPlanningEnv``:
+    - Use commanded velocities and accelerations for dynamics limiting.
+    - Include desired accelerations in observations when ``learn_jerk=True``.
+    - Added ``get_mover_set_acc()`` to retrieve commanded XY accelerations.
 
 
 Bug Fixes
