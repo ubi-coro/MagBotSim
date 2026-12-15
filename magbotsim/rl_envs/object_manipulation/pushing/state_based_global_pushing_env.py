@@ -1681,14 +1681,8 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         desired_goal = self.object_xy_goal_pos.copy()
 
         if self.learn_pose:
-            achieved_goal = np.append(
-                achieved_goal,
-                [
-                    np.sin(object_yaw + self.rng_noise.normal(loc=0.0, scale=self.object_noise_yaw)),
-                    np.cos(object_yaw + self.rng_noise.normal(loc=0.0, scale=self.object_noise_yaw)),
-                ],
-            )
-
+            object_yaw += self.rng_noise.normal(loc=0.0, scale=self.object_noise_yaw)
+            achieved_goal = np.append(achieved_goal, [np.sin(object_yaw), np.cos(object_yaw)])
             desired_goal = np.append(desired_goal, [np.sin(self.object_goal_yaw), np.cos(self.object_goal_yaw)])
 
         if self.object_centric_obs:

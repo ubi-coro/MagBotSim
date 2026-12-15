@@ -1,8 +1,8 @@
 Changelog
 =========
 
-Pre-Release v1.5.0a3 (2026-12-15)
----------------------------------
+Release v1.5.0 (2026-12-15)
+---------------------------
 
 General
 ^^^^^^^
@@ -22,6 +22,7 @@ Bug Fixes
 1. Fixed bugs in ``StateBasedGlobalPushingEnv`` and its derived environments:
     - Fixed incorrect C-axis actuator scaling and jerk integration in pushing environments.
     - Fixed mover instability during C-axis rotation by decoupling yaw from the impedance controller.
+    - Fixed inconsistent object orientation measurements by applying the same yaw noise to both sine and cosine components.
 
 Release v1.4.0 (2026-12-14)
 ---------------------------
