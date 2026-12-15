@@ -1791,14 +1791,13 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         batch[:, 5:12] = self._goal_features(np.atleast_2d(achieved_goal), np.atleast_2d(desired_goal))
         return batch.reshape(observation.shape)
 
-    def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
-        """How far an axis-aligned box (a point if ``half_size=0``) at ``xy`` can move in each of the ``self._RAY_DIRECTIONS`` and stay on
-        the tiles, as (tanh(distance / self._RAY_SCALE) - 0.5) / 0.5. Exact: the box leaves the tiles where its center enters a missing
-        tile, grown by ``half_size``.
+    def get_boundary_rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
+        """Return the free distances in meters an axis-aligned box centered at ``xy`` can travel in each of the eight ray directions while
+        remaining on the tiles. Use ``half_size=0`` for a point.
 
         :param xy: the box's center. Shape: (2,)
         :param half_size: the box's (x,y) half-sizes, shape (2,), or a float
-        :return: the free distances, scaled. Shape: (8,)
+        :return: the free distances in meters, not scaled. Shape: (8,)
         """
         pitch = 2 * self.tile_size[:2]
         origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
@@ -1807,7 +1806,18 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         u = np.where(np.abs(self._RAY_DIRECTIONS) < 1e-12, 1e-12, self._RAY_DIRECTIONS)[:, None, :]
         t1, t2 = (lo - xy) / u, (hi - xy) / u  # (8, num missing, 2)
         enter, leave = np.minimum(t1, t2).max(-1), np.maximum(t1, t2).min(-1)
-        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), self._RAY_MAX).min(-1).clip(max=self._RAY_MAX)
+        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), np.inf).min(-1)
+
+        return dist
+
+    def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
+        """Return the clipped and scaled boundary distances for object-centric observations.
+
+        :param xy: the box's center. Shape: (2,)
+        :param half_size: the box's (x,y) half-sizes, shape (2,), or a float
+        :return: the free distances, scaled. Shape: (8,)
+        """
+        dist = self.get_boundary_rays(xy=xy, half_size=half_size).clip(max=self._RAY_MAX)
         return (np.tanh(dist / self._RAY_SCALE) - 0.5) / 0.5
 
     def _get_yaw_from_qpos(self, qpos: np.ndarray) -> np.ndarray:
