@@ -97,13 +97,13 @@ Episode Termination and Truncation
 ----------------------------------
 
 Episodes are designed to run indefinitely with goals being continuously
-resampled. An episode only terminates under two conditions:
+resampled. An episode only ends under two conditions:
 
 1. **Collision**:
     If there is a collision, the episode terminates immediately.
 
 2. **Goal timeout**:
-    If no mover reaches any goal within a specified time limit (defined by the ``timeout_steps`` parameter, which defaults to 50 steps), the episode terminates.
+    If no mover reaches any goal within a specified time limit (defined by the ``timeout_steps`` parameter, which defaults to 50 steps), the episode is truncated.
     The timeout counter resets each time any mover reaches a goal.
 
 When any individual mover reaches its current goal, a new goal is automatically

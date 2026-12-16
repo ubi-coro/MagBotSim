@@ -86,7 +86,7 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
     :param reward_per_step: reward per step (no collision and no goal reached), defaults to -1.0
     :param use_mj_passive_viewer: whether the MuJoCo passive_viewer should be used, defaults to False. If set to False, the Gymnasium
         MuJoCo WindowViewer with custom overlays is used.
-    :param timeout_steps: the number of steps after which the episode is terminated if no goal is reached by any mover within that
+    :param timeout_steps: the number of steps after which the episode is truncated if no goal is reached by any mover within that
         specified time limit, defaults to 50
     :param enable_energy_tracking: whether to track energy metrics for benchmarking purposes, defaults to False
     :param use_profile_frame: whether to add the collision-enabled profile frame, defaults to False
@@ -188,8 +188,8 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         low_goals = np.zeros((self.num_movers * 2,))
         high_goals = np.array(
             [
-                np.max(self.x_pos_tiles) + (self.tile_size[0] / 2),
-                np.max(self.y_pos_tiles) + (self.tile_size[1] / 2),
+                np.max(self.x_pos_tiles) + self.tile_size[0],
+                np.max(self.y_pos_tiles) + self.tile_size[1],
             ]
             * self.num_movers
         )
@@ -222,8 +222,9 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         self.max_xy_pos = (
             np.array(
                 [
-                    np.max(self.x_pos_tiles) + (self.tile_size[0] / 2),
-                    np.max(self.y_pos_tiles) + (self.tile_size[1] / 2),
+                    # tile_size is the half-size of a tile
+                    np.max(self.x_pos_tiles) + self.tile_size[0],
+                    np.max(self.y_pos_tiles) + self.tile_size[1],
                 ]
             )
             - safety_margin
@@ -437,6 +438,21 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         # reload model with new start pos and goal pos
         self.reload_model(mover_start_xy_pos=start_qpos[:, :2], mover_goal_xy_pos=self.goals)
 
+    def step(self, action: np.ndarray) -> tuple[dict[str, np.ndarray], float, bool, bool, dict[str, Any]]:
+        """Execute one step (see ``BasicMagBotSingleAgentEnv.step()``).
+
+        The base class computes the observation, the info dictionary and the truncation before ``_on_step_end_callback()``
+        counts the goals reached in this step and samples new goals for these movers. Afterwards, the observation's
+        'desired_goal' is set to the new goals, the info dictionary is set to the new goal counts, and the truncation is
+        recomputed. The reward of this step is computed with the goals that were reached.
+        """
+        observation, reward, terminated, _, info = super().step(action)
+        observation['desired_goal'] = self.goals.flatten()
+        info['collected_goals'] = self.collected_goals.copy()
+        info['steps_since_goal'] = self.num_steps - self.last_goal_reached
+        truncated = self.compute_truncated(achieved_goal=observation['achieved_goal'], desired_goal=observation['desired_goal'], info=info)
+        return observation, reward, terminated, truncated, info
+
     def _step_callback(self, action):
         """Ensures the maximum dynamics of the actions (accelerations or jerks).
 
@@ -619,8 +635,9 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
             - if batch_size = 1:
                 True if the state is terminal, False otherwise
         """
-        reward = self.compute_reward(achieved_goal=achieved_goal, desired_goal=desired_goal, info=info)
-        return reward == self.reward_collision
+        batch_size, mover_collisions, wall_collisions = self._preprocess_info_dict(info=info)
+        terminated = np.bitwise_or(mover_collisions, wall_collisions)
+        return terminated if batch_size > 1 else bool(terminated[0])
 
     def compute_truncated(
         self,
@@ -649,12 +666,14 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         if not self.timeout_steps:
             return np.array([False] * batch_size) if batch_size > 1 else False
 
-        if info is None or 'steps_since_goal' not in info:
+        if info is None:
             steps_since_goal = np.array([0] * batch_size) if batch_size > 1 else 0
+        elif isinstance(info, np.ndarray):
+            steps_since_goal = np.array([i['steps_since_goal'] for i in info])
         else:
             steps_since_goal = info['steps_since_goal']
 
-        return steps_since_goal > self.timeout_steps
+        return steps_since_goal >= self.timeout_steps
 
     def compute_reward(
         self,
@@ -756,7 +775,7 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         assert not isinstance(mover_collision, np.ndarray)
         assert not isinstance(wall_collision, np.ndarray)
         info = {
-            'collected_goals': self.collected_goals,
+            'collected_goals': self.collected_goals.copy(),
             'mover_collision': mover_collision,
             'wall_collision': wall_collision,
             'steps_since_goal': self.num_steps - self.last_goal_reached,
