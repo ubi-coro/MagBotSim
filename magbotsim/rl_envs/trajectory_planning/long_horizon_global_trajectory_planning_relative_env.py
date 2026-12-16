@@ -19,10 +19,10 @@ OWN_DIM, PAIR_DIM = 12, 8  # values per mover: own values, values per other move
 
 
 def relative_observation(
-    pos: np.ndarray,
-    vel: np.ndarray,
-    goal: np.ndarray,
-    prev_action: np.ndarray,
+    positions: np.ndarray,
+    velocities: np.ndarray,
+    goals: np.ndarray,
+    previous_actions: np.ndarray,
     table_size: np.ndarray,
     c_size: np.ndarray,
     a_max: float,
@@ -30,16 +30,17 @@ def relative_observation(
 ) -> np.ndarray:
     """Compute one block of values per mover, each seen from that mover (see ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative``).
 
-    :param pos: a numpy array of shape (num_movers, 2) containing the (x,y)-positions of the movers
-    :param vel: a numpy array of shape (num_movers, 2) containing the (x,y)-velocities of the movers
-    :param goal: a numpy array of shape (num_movers, 2) containing the (x,y) goal positions of the movers
-    :param prev_action: a numpy array of shape (num_movers, 2) containing the previous actions of the movers, in [-1, 1]
+    :param positions: a numpy array of shape (num_movers, 2) containing the (x,y)-positions of the movers
+    :param velocities: a numpy array of shape (num_movers, 2) containing the (x,y)-velocities of the movers
+    :param goals: a numpy array of shape (num_movers, 2) containing the (x,y) goal positions of the movers
+    :param previous_actions: a numpy array of shape (num_movers, 2) containing the previous actions of the movers, in [-1, 1]
     :param table_size: a numpy array of shape (2,) containing the size of the rectangular tile layout in x and y [m]
     :param c_size: a numpy array of shape (2,) containing the x and y half-size of the collision box of a mover [m]
     :param a_max: the maximum acceleration [m/s²]
     :param v_max: the maximum velocity [m/s]
     :return: a numpy array of shape (num_movers * (OWN_DIM + PAIR_DIM * (num_movers - 1)),), the blocks in mover order
     """
+    pos, vel, goal = positions, velocities, goals
     num_movers = pos.shape[0]
     error = goal - pos
     # gaps between the collision box and the walls at -x, +x, -y, +y (0: touching)
@@ -53,7 +54,7 @@ def relative_observation(
         vel / v_max,
         np.tanh(wall_gaps / WALL_SCALE),
         np.tanh(wall_margin / MARGIN_SCALE),
-        prev_action,
+        previous_actions,
     ]
     for k in range(1, num_movers):
         # the k-th next mover: mover (i + k) mod num_movers seen from mover i
@@ -94,10 +95,10 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
     The observation's 'observation' holds the blocks of all movers in mover order; 'achieved_goal' and 'desired_goal' are
     unchanged, so ``compute_reward()`` works as before. The blocks contain the goals, so relabeling goals (HER) is not valid.
 
-    Defaults (all others as in ``LongHorizonGlobalTrajectoryPlanningEnv``): 4 movers of 113 mm and 0.63 kg, collision boxes of
-    half-size 0.09 m (as benchmark B0), no reward per step (the default of -1 per step makes a collision (-20) better than a
-    mover that waits longer than 20 steps), and no goal timeout. The collision shape must be a box of the same size for all
-    movers.
+    Defaults (all others as in ``LongHorizonGlobalTrajectoryPlanningEnv``): 4 movers with a side length of 0.113 m and a mass
+    of 0.63 kg, collision boxes of half-size 0.09 m (as benchmark B0), no reward per step (the default of -1 per step makes a
+    collision (-20) better than a mover that waits longer than 20 steps), and no goal timeout. The collision shape must be a
+    box of the same size for all movers.
 
     :param num_movers: the number of movers, defaults to 4
     :param kwargs: further parameters of ``LongHorizonGlobalTrajectoryPlanningEnv`` (not ``layout_tiles``, ``num_movers`` or
@@ -163,10 +164,10 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
         :return: the observation with the relative observation as 'observation'
         """
         observation['observation'] = relative_observation(
-            pos=observation['achieved_goal'].reshape((self.num_movers, 2)),
-            vel=observation['observation'].reshape((self.num_movers, 2)),
-            goal=observation['desired_goal'].reshape((self.num_movers, 2)),
-            prev_action=self.prev_action,
+            positions=observation['achieved_goal'].reshape((self.num_movers, 2)),
+            velocities=observation['observation'].reshape((self.num_movers, 2)),
+            goals=observation['desired_goal'].reshape((self.num_movers, 2)),
+            previous_actions=self.prev_action,
             table_size=self.table_size,
             c_size=self.c_size,
             a_max=self.a_max_xy,

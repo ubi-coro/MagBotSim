@@ -192,9 +192,9 @@ along an axis minus :math:`c^2 / (4 a_{max})` with the closing speed :math:`c` a
 axes). All values are about in :math:`[-1, 1]`, so no input normalization is needed.
 
 ``'achieved_goal'`` and ``'desired_goal'`` are unchanged, so ``compute_reward()`` works as before. Since the blocks contain the
-goals, relabeling goals (HER) is not valid. The defaults differ from this environment: 4 movers of 113 mm and 0.63 kg with
-collision boxes of half-size 0.09 m (as in benchmark B0), no reward per step, no goal timeout, and episodes of 250 steps
-(``gym.make``).
+goals, relabeling goals (HER) is not valid. The defaults differ from this environment: 4 movers with a side length of 0.113 m
+and a mass of 0.63 kg with collision boxes of half-size 0.09 m (as in benchmark B0), no reward per step, no goal timeout, and
+episodes of 250 steps (``gym.make``).
 
 .. code-block:: python
 
