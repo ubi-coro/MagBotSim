@@ -57,6 +57,9 @@ General
 12. Added docking stations for MagBot pick-up and put-back (``GripperMagBotAPM4330DockingStation``, ``SixDPlatformMagBotAPM4330DockingStation``),
     handover between stations and movers via ``DockingHandover``, and optional collision proxies via ``station_proxies``.
     See :ref:`reconfigurability_api_reference`.
+13. Added ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``): the
+    planning environment on the B0 layout with a relative observation, one block of values per mover seen from that mover
+    (for a shared actor). See :ref:`lh_global_trajectory_planning_env`.
 
 Bug Fixes
 ^^^^^^^^^

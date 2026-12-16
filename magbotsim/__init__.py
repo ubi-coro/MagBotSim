@@ -51,6 +51,11 @@ def register_gymnasium_envs():
             id=f'LongHorizonGlobalTrajectoryPlanningEnvB{i}-v0',
             entry_point=f'magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_env:LongHorizonGlobalTrajectoryPlanningEnvB{i}',
         )
+    register(
+        id='LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0',
+        entry_point='magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_relative_env:LongHorizonGlobalTrajectoryPlanningEnvB0Relative',
+        max_episode_steps=250,
+    )
 
     #######################
     # Object Manipulation #

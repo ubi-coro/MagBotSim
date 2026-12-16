@@ -163,6 +163,47 @@ To use the example, please install Stable-Baselines3 as described in the
     )
     model.learn(total_timesteps=int(1e6))
 
+Variant with a Relative Observation
+-----------------------------------
+
+``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``) is this
+environment on the layout of benchmark B0 (4x3 tiles) with a relative observation: one block of values per mover, each seen
+from that mover. One policy (a shared actor) can then control every mover from its own block.
+
+The block of mover :math:`i` contains :math:`12 + 8\,(n - 1)` values for :math:`n` movers (36 for 4 movers):
+
+=========================== ==================================================================================================
+Values                      Content
+=========================== ==================================================================================================
+own (12)                    goal error (goal - position) / 0.5 (2), goal distance / 0.5 (1), velocity / ``v_max_xy`` (2),
+                            tanh(gap / 0.1) of the collision box to the walls at -x, +x, -y, +y (4),
+                            tanh(stopping margin / 0.1) to the walls (1), previous action / ``a_max_xy`` (2)
+per other mover (8 each)    offset / 0.5 (2), relative velocity / ``v_max_xy`` (2), tanh(gap / 0.05) between the two
+                            collision boxes (1), tanh(stopping margin / 0.1) of the pair (1), its goal relative to mover
+                            :math:`i` / 0.5 (2); for the movers :math:`(i + k) \bmod n`, :math:`k = 1, \dots, n - 1`
+=========================== ==================================================================================================
+
+A stopping margin is the gap left if the movers braked now at ``a_max_xy``: to a wall, the wall gap minus
+:math:`v^2 / (2 a_{max})` with the speed :math:`v` towards that wall (the smallest over the walls); between two movers, the gap
+along an axis minus :math:`c^2 / (4 a_{max})` with the closing speed :math:`c` along that axis (both brake; the larger over the
+axes). All values are about in :math:`[-1, 1]`, so no input normalization is needed.
+
+``'achieved_goal'`` and ``'desired_goal'`` are unchanged, so ``compute_reward()`` works as before. Since the blocks contain the
+goals, relabeling goals (HER) is not valid. The defaults differ from this environment: 4 movers of 113 mm and 0.63 kg with
+collision boxes of half-size 0.09 m (as in benchmark B0), no reward per step, no goal timeout, and episodes of 250 steps
+(``gym.make``).
+
+.. code-block:: python
+
+    import gymnasium as gym
+    import magbotsim
+
+    gym.register_envs(magbotsim)
+
+    env = gym.make('LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0', render_mode=None)
+    obs, _ = env.reset(seed=0)
+    blocks = obs['observation'].reshape(env.unwrapped.num_movers, -1)  # one row per mover
+
 Version History
 ---------------
 - v0: initial version of the environment
@@ -171,6 +212,11 @@ Parameters
 ----------
 
 .. automodule:: magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_env
+  :members:
+  :no-index:
+  :show-inheritance:
+
+.. automodule:: magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_relative_env
   :members:
   :no-index:
   :show-inheritance:
