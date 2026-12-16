@@ -1,7 +1,6 @@
 from copy import deepcopy
 from dataclasses import replace
-from pathlib import Path
-import re
+from xml.etree import ElementTree
 
 import mujoco
 import numpy as np
@@ -31,34 +30,7 @@ def _new_gripper(indices=((0,), (1,), (2,)), params=None):
 
 def _make_model(indices=((0,), (1,), (2,))):
     gripper = _new_gripper(indices)
-    initial = np.array([[2.0 * i, 0.0, MOVER_Z] for i in range(gripper.num_magbots)])
-    parts = gripper.generate_magbot_xml_strings(initial, {'custom_mover_body_xml_str_list': [None] * (3 * gripper.num_magbots)})
-    actuators = gripper.generate_actuator_xml_strings()
-    defined = set(re.findall(r'<material name="([^"]+)"', parts['custom_assets_xml_str']))
-    required = set(re.findall(r'material="([^"]+)"', parts['custom_worldbody_xml_str'] + ''.join(parts['custom_mover_body_xml_str_list'])))
-    materials = ''.join(f'<material name="{name}"/>' for name in sorted(required - defined))
-    movers = ''.join(
-        f'<body name="mover_{i}"><freejoint name="mover_joint_{i}"/><geom type="box" size="0.075 0.075 0.006" mass="1.214"/>{part}</body>'
-        for i, part in enumerate(parts['custom_mover_body_xml_str_list'])
-    )
-    meshdir = Path(magbotsim.__file__).resolve().parent / 'assets' / 'meshes'
-    xml = (
-        f'<mujoco><compiler angle="radian" meshdir="{meshdir}"/>{parts["custom_option_xml_str"]}'
-        f'<asset>{parts["custom_assets_xml_str"]}{materials}</asset>'
-        f'<worldbody>{movers}{parts["custom_worldbody_xml_str"]}</worldbody>'
-        f'<contact>{parts["custom_contact_xml_str"]}</contact>{parts["custom_outworldbody_xml_str"]}'
-        f'<actuator>{actuators}</actuator></mujoco>'
-    )
-    model = mujoco.MjModel.from_xml_string(xml)
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    # Align the minimal host movers with the generated rail mounts before calibration.
-    for bot, mover_ids in enumerate(gripper.connection_mover_indices):
-        for connection, mover in enumerate(mover_ids):
-            mover_site = data.site_xpos[model.site(f'm_{mover}_rail_site').id]
-            mount_site = data.site_xpos[model.site(f'rail_mount_{connection}_site_{bot}').id]
-            address = model.joint(f'mover_joint_{mover}').qposadr[0]
-            model.qpos0[address : address + 3] += mount_site - mover_site
+    model = gripper._build_calibration_model()
     gravity = model.opt.gravity.copy()
     gripper.update_cached_mujoco_data(model)
     np.testing.assert_array_equal(model.opt.gravity, gravity)
@@ -124,13 +96,173 @@ def test_unequal_connection_ratios_are_rejected(ratio):
         _new_gripper(params=params)
 
 
-def test_finger_conversion_requires_calibration():
-    """Reject finger conversion and inverse kinematics before calibration exists."""
+@pytest.mark.parametrize(
+    'first_call, num_magbots, single_track, c_turns',
+    [
+        pytest.param('ik', 1, False, 0, id='ik-default'),
+        pytest.param('ik', 1, True, 0, id='ik-single-track'),
+        pytest.param('ik', 1, False, 2, id='ik-full-turns'),
+        pytest.param('ik', 1, True, 2, id='ik-single-track-full-turns'),
+        pytest.param('fk', 1, False, 0, id='fk-one-magbot'),
+        pytest.param('fk', 2, False, 0, id='fk-two-magbots'),
+    ],
+)
+def test_standalone_kinematics_calibrates_once(calibrated_model, monkeypatch, first_call, num_magbots, single_track, c_turns):
+    """Calibrate on the first FK or IK call without an environment or mover assignments, then reuse the splines for both."""
+
+    def unexpected_simulation(*args, **kwargs):
+        pytest.fail('Standalone kinematics must not create an environment or repeat calibration.')
+
+    monkeypatch.setattr(magbotsim.BasicMagBotEnv, '__init__', unexpected_simulation)
+    gripper = GripperMagBotsAPM4330(num_magbots=num_magbots, num_movers=3 * num_magbots)
+    assert gripper._finger_distance_to_angle_spline is None
+    assert gripper._finger_angle_to_distance_spline is None
+    if first_call == 'ik':
+        rng = np.random.default_rng(42)
+        z_m = rng.uniform(0.001, 0.003, NUM_SAMPLES)
+        poses = _sample_gripper_poses(gripper.magbot_params, z_m, rng)
+        poses[:, 5] += 2 * np.pi * c_turns
+        poses[:, 6] = np.maximum(poses[:, 6], 0.001)
+        movers = gripper.gripperSetPose2MoverSetPose(poses, z_m=z_m, single_track=single_track)
+        first_result = movers
+    else:
+        z_m = MOVER_Z
+        poses = np.array([[0.48, 0.48, 0.38, -0.3, 0.2, 0.0, 0.01]])
+        # Prepare FK input using a separate calibrated object, leaving the object under test uncalibrated.
+        reference, _ = calibrated_model
+        movers = reference.gripperSetPose2MoverSetPose(poses, z_m=z_m)
+        first_result = gripper.moverSetPose2GripperSetPose(movers, c_turns=c_turns)
+
+    monkeypatch.setattr(mujoco, 'mj_step', unexpected_simulation)
+    monkeypatch.setattr(GripperMagBotsAPM4330, '_build_calibration_model', unexpected_simulation)
+    monkeypatch.setattr(gripper, '_build_finger_distance_calibration', unexpected_simulation)
+    actual = gripper.moverSetPose2GripperSetPose(movers, c_turns=c_turns)
+    repeated_movers = gripper.gripperSetPose2MoverSetPose(poses, z_m=z_m, single_track=single_track)
+    np.testing.assert_array_equal(repeated_movers if first_call == 'ik' else actual, first_result)
+
+    assert not hasattr(gripper, 'gripper_pad_1_geom_ids')
+    assert not hasattr(gripper, 'mover_actuator_names')
+    assert movers.shape == (poses.shape[0], 3, 6)
+    np.testing.assert_allclose(actual[:, :6], poses[:, :6], atol=1e-12, rtol=0)
+    np.testing.assert_allclose(actual[:, 6], poses[:, 6], atol=5e-5, rtol=0)
+
+
+@pytest.mark.parametrize('pad_scale', [1.0, 0.9])
+def test_standalone_calibration_matches_regular_model(monkeypatch, pad_scale):
+    """Compare both spline directions with a regular headless environment, also after a finger-model change."""
+    generate_xml = GripperMagBotsAPM4330.generate_magbot_xml_strings
+
+    def generate_scaled_pad_xml(self, *args, **kwargs):
+        parts = generate_xml(self, *args, **kwargs)
+        # Change the shared XML source to verify that neither calibration uses stale stored samples.
+        assets = ElementTree.fromstring(f'<asset>{parts["custom_assets_xml_str"]}</asset>')
+        pad = assets.find("mesh[@name='finger_pad']")
+        assert pad is not None
+        scale = np.fromstring(pad.get('scale', '1 1 1'), sep=' ') * pad_scale
+        pad.set('scale', ' '.join(map(str, scale)))
+        parts['custom_assets_xml_str'] = ''.join(ElementTree.tostring(child, encoding='unicode') for child in assets)
+        return parts
+
+    monkeypatch.setattr(GripperMagBotsAPM4330, 'generate_magbot_xml_strings', generate_scaled_pad_xml)
+    reference = _new_gripper()
+    positions = np.array(
+        [
+            [0.24, 0.36],
+            [0.24 + reference.DEFAULT_M0M1_DIST, 0.36],
+            [0.24 + reference.DEFAULT_M0M1_DIST / 2, 0.36 - reference.DEFAULT_M2_OFFSET],
+        ]
+    )
+    parts = reference.generate_magbot_xml_strings(np.array([[*positions[0], MOVER_Z]]), {'custom_mover_body_xml_str_list': [None] * 3})
+    parts['custom_outworldbody_xml_str'] += f'<actuator>{reference.generate_actuator_xml_strings()}</actuator>'
+    env = magbotsim.BasicMagBotEnv(
+        layout_tiles=np.ones((4, 3)),
+        num_movers=3,
+        initial_mover_start_xy_pos=positions,
+        initial_mover_zpos=MOVER_Z,
+        custom_model_xml_strings=parts,
+        render_mode=None,
+    )
+    try:
+        reference.update_cached_mujoco_data(env.model)
+        standalone = GripperMagBotsAPM4330(num_magbots=1, num_movers=3)
+        angle_grid = reference._finger_angle_grid_by_angle
+        angles = np.linspace(angle_grid[0], angle_grid[-1], 1001)
+        np.testing.assert_allclose(
+            standalone.finger_angle_to_distance(angles), reference.finger_angle_to_distance(angles), atol=5e-5, rtol=0
+        )
+        distances = np.linspace(
+            max(standalone.finger_distance_min, reference.finger_distance_min),
+            min(standalone.finger_distance_max, reference.finger_distance_max),
+            1001,
+        )
+        # Express disagreement in the inverse spline as a pad-distance error on the regular model.
+        np.testing.assert_allclose(
+            reference.finger_angle_to_distance(standalone.finger_distance_to_angle(distances)),
+            reference.finger_angle_to_distance(reference.finger_distance_to_angle(distances)),
+            atol=5e-5,
+            rtol=0,
+        )
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('already_calibrated', [False, True])
+@pytest.mark.parametrize('invalid_direction', ['distance', 'angle'])
+def test_failed_finger_calibration_preserves_state(already_calibrated, invalid_direction):
+    """Neither a failed first nor second spline may publish partial state or replace a working calibration."""
     gripper = _new_gripper()
-    with pytest.raises(RuntimeError, match='calibration'):
-        gripper.finger_distance_to_angle(np.array([0.01]))
-    with pytest.raises(RuntimeError, match='calibration'):
-        gripper.gripperSetPose2MoverSetPose(np.array([[0.5, 0.5, 0.374, 0, 0, 0, 0.01]]), MOVER_Z)
+    distances, angles = np.array([0.0, 0.01, 0.02]), np.array([0.0, 0.4, 0.8])
+    if already_calibrated:
+        gripper._set_finger_calibration(distances, angles)
+    saved = {name: value for name, value in vars(gripper).items() if name.startswith(('_finger_', 'finger_distance_'))}
+    invalid_distances = np.array([0.0, 0.0, 0.02]) if invalid_direction == 'distance' else distances
+    invalid_angles = np.array([0.0, 0.4, 0.4]) if invalid_direction == 'angle' else angles
+
+    with pytest.raises(ValueError):
+        gripper._set_finger_calibration(invalid_distances, invalid_angles)
+    for name, value in saved.items():
+        assert getattr(gripper, name) is value
+
+    if already_calibrated:
+        np.testing.assert_allclose(gripper.finger_distance_to_angle(distances), angles, atol=1e-12)
+        np.testing.assert_allclose(gripper.finger_angle_to_distance(angles), distances, atol=1e-12)
+    else:
+        assert gripper.finger_distance_min is None and gripper.finger_distance_max is None
+        # A failed initialization must still allow lazy calibration on the next public call.
+        assert np.isfinite(gripper.finger_distance_to_angle(np.array([0.01]))).all()
+        assert gripper.finger_distance_min < gripper.finger_distance_max
+
+
+@pytest.mark.parametrize('name', ['single_track', 'c_turns'])
+@pytest.mark.parametrize('value', [np.zeros((2, 1)), np.zeros(3), np.nan, np.inf])
+def test_gripper_rejects_invalid_mode_inputs(name, value):
+    gripper = _new_gripper()
+    with pytest.raises(ValueError, match=name):
+        if name == 'single_track':
+            gripper.gripperSetPose2MoverSetPose(np.zeros((2, 7)), z_m=MOVER_Z, single_track=value)
+        else:
+            gripper.moverSetPose2GripperSetPose(np.zeros((2, 3, 6)), c_turns=value)
+    assert gripper._finger_distance_to_angle_spline is None
+
+
+def test_model_refresh_replaces_existing_calibration(calibrated_model, monkeypatch):
+    """Regenerate the splines from the actual model when refreshing cached simulation data."""
+    reference, model = calibrated_model
+    gripper = deepcopy(reference)
+
+    def unexpected_standalone_model(*args, **kwargs):
+        pytest.fail('A supplied simulation model must not trigger standalone model construction.')
+
+    monkeypatch.setattr(GripperMagBotsAPM4330, '_build_calibration_model', unexpected_standalone_model)
+    # Seed distinguishable internal samples to detect a skipped model calibration.
+    gripper._set_finger_calibration(finger_distances=np.array([0.0, 0.02]), finger_angles=np.array([0.8, 0.0]))
+    before = gripper.finger_angle_to_distance(np.array([0.0, 0.8]))
+    gravity = model.opt.gravity.copy()
+    gripper.update_cached_mujoco_data(model)
+    np.testing.assert_array_equal(model.opt.gravity, gravity)
+    assert not np.allclose(gripper.finger_angle_to_distance(np.array([0.0, 0.8])), before)
+    np.testing.assert_allclose(gripper._finger_distance_grid, reference._finger_distance_grid, atol=1e-12, rtol=0)
+    np.testing.assert_array_equal(gripper._finger_angle_grid, reference._finger_angle_grid)
 
 
 @pytest.mark.parametrize('c_degrees', [-1080, -810, 810, 1080])
@@ -404,9 +536,11 @@ def test_gripper_fk_c_turns_must_be_integer(gripper_magbots):
         gripper_magbots.moverSetPose2GripperSetPose(mover_poses, c_turns=0.5)
 
 
-def test_gripper_finger_roundtrip(calibrated_model):
-    """Check real MuJoCo calibration: round trips match at calibration points and stay within 0.05 mm between them."""
-    gripper, _ = calibrated_model
+@pytest.mark.parametrize('calibration', ['standalone', 'model'])
+def test_gripper_finger_roundtrip(calibrated_model, calibration):
+    """Check both calibrations: round trips match at sample points and stay within 0.05 mm between them."""
+    gripper = GripperMagBotsAPM4330(num_magbots=1, num_movers=3) if calibration == 'standalone' else calibrated_model[0]
+    gripper.finger_angle_to_distance(np.array([0.0]))
     distances = gripper._finger_distance_grid
     angles = gripper.finger_distance_to_angle(distances)
     np.testing.assert_allclose(gripper.finger_angle_to_distance(angles), distances, atol=1e-12, rtol=0)
@@ -417,15 +551,9 @@ def test_gripper_finger_roundtrip(calibrated_model):
     np.testing.assert_allclose(gripper.finger_angle_to_distance(angles), between, atol=5e-5, rtol=0)
 
 
-def test_gripper_finger_angle_to_distance_without_calibration():
-    magbots = GripperMagBotsAPM4330(
-        num_magbots=1,
-        num_movers=3,
-        indices_mover_c0=np.array([0]),
-        indices_mover_c1=np.array([1]),
-        indices_mover_c2=np.array([2]),
-        magbot_params=GripperMagBotsAPM4330Params(),
-        cycle_time=0.001,
+def test_standalone_finger_conversion_clips_to_calibrated_range():
+    gripper = GripperMagBotsAPM4330(num_magbots=1, num_movers=3)
+    np.testing.assert_allclose(
+        gripper.finger_angle_to_distance(np.array([-1.0, 2.0])), [gripper.finger_distance_min, gripper.finger_distance_max]
     )
-    with pytest.raises(RuntimeError):
-        magbots.finger_angle_to_distance(np.zeros((1,)))
+    np.testing.assert_allclose(gripper.finger_distance_to_angle(np.array([-0.01, 0.03])), [0.0, 1.07], atol=1e-12)

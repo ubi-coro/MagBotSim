@@ -288,6 +288,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.a_max_xy = a_max_xy
         self.j_max_xy = j_max_xy
 
+        # commanded velocity
+        self.set_vel_xy = np.zeros((self.num_movers, 2), dtype=np.float64)
+        self.set_vel_c = np.zeros((self.num_movers, 1), dtype=np.float64)
+        self._c_braking_direction = np.zeros(self.num_movers, dtype=np.int8)
+
         self.p_max_c = p_max_c
         if self.p_max_c is not None:
             assert self.p_max_c <= np.pi, 'p_max_c > pi'
@@ -354,15 +359,16 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         else:
             self.action_space = gym.spaces.Box(low=-max_xy_action, high=max_xy_action, shape=(self.num_movers * 2,), dtype=np.float64)
 
-        # impedance contoller
+        # impedance controller
+        hold_c = int(not self.learn_mover_c_rotation)
         self.impedance_controllers = [
             MoverImpedanceController(
                 model=self.model,
                 mover_joint_name=self.mover_joint_names[mover_idx],
                 mover_half_height=self.mover_size[mover_idx, 2],
-                joint_mask=np.array([0, 0, 1, 1, 1, int(not self.learn_mover_c_rotation)]),
+                joint_mask=np.array([0, 0, 1, 1, 1, hold_c]),
                 translational_stiffness=np.array([1.0, 1.0, 100.0]),
-                rotational_stiffness=np.array([0.1, 0.1, 1]),
+                rotational_stiffness=np.array([0.1, 0.1, hold_c]),
             )
             for mover_idx in range(self.num_movers)
         ]
@@ -705,6 +711,12 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             if self.learn_mover_c_rotation:
                 self.mover_actuator_c_ids[idx_a] = self.model.actuator(self.mover_actuator_c_names[idx_a]).id
 
+        if self.learn_jerk:
+            ids = [self.mover_actuator_x_ids, self.mover_actuator_y_ids]
+            if self.learn_mover_c_rotation:
+                ids.append(self.mover_actuator_c_ids)
+            self.mover_actuator_actadr = self.model.actuator_actadr[np.column_stack(ids)]
+
         for mover_idx in range(self.num_movers):
             self.impedance_controllers[mover_idx].update_cached_mujoco_data(self.model)
 
@@ -892,12 +904,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         if self.impedance_controllers is not None:
             mover_actuator_list = ['\n\t<actuator>', '\t\t<!-- mover actuators -->']
 
-            for idx_mover in range(self.num_movers):
+            for idx_mover, impedance_controller in enumerate(self.impedance_controllers):
                 joint_name = self.mover_joint_names[idx_mover]
-                mover_body_id = self.model.joint(joint_name).bodyid[0]
-                mover_body = self.model.body(mover_body_id)
-                mover_mass = mover_body.subtreemass[0]
-                mover_inertia_z = mover_body.inertia[2]
+                mover_mass = impedance_controller.mover_mass
+                # The principal axes of a mesh need not coincide with the mover axes.
+                mover_inertia_z = impedance_controller.mover_inertia[2]
 
                 if self.learn_jerk:
                     mover_actuator_list.extend(
@@ -912,7 +923,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                         mover_actuator_list.extend(
                             [
                                 f'\t\t<general name="mover_actuator_c_{idx_mover}" joint="{joint_name}" gear="0 0 0 0 0 1" '
-                                f'dyntype="integrator" gaintype="fixed" gainprm="{mover_mass} 0 0" biastype="none" actearly="true"/>',
+                                f'dyntype="integrator" gaintype="fixed" gainprm="{mover_inertia_z} 0 0" biastype="none" actearly="true"/>',
                             ]
                         )
                 else:
@@ -932,7 +943,6 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                             ]
                         )
 
-                impedance_controller = self.impedance_controllers[idx_mover]
                 mover_actuator_list.append(impedance_controller.generate_actuator_xml_string(idx_mover=idx_mover))
 
             mover_actuator_list.append('\t</actuator>')
@@ -1137,6 +1147,9 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         # reset mover control vars
         self._last_raw_yaw = None
         self._accumulated_yaw = 0.0
+        self.set_vel_xy.fill(0.0)
+        self.set_vel_c.fill(0.0)
+        self._c_braking_direction.fill(0)
 
         # reset corrective movement measurement
         self.cm_measurement.reset()
@@ -1178,6 +1191,78 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
         return max_dyn_action
 
+    def _c_braking_profile(self, vel: float, acc: float) -> tuple[float, float, float]:
+        """Return minimum/maximum yaw displacement and first braking acceleration until rest.
+
+        Sum the discrete updates a += j*dt, v += a*dt, p += v*dt in closed form.
+        Use one cycle as time unit and one maximum jerk increment as acceleration unit.
+        """
+        dt = float(self.cycle_time)
+        da = float(self.j_max_c) * dt
+        limit = float(self.a_max_c) / da
+        a = acc / da
+        v = vel / (da * dt)
+
+        # Choose the braking direction after ramping the current acceleration to zero.
+        n = np.floor(abs(a))
+        direction = np.copysign(1, v + np.copysign(n * (abs(a) - (n + 1) / 2), a))
+        a *= direction
+        v *= direction
+
+        # Full negative jerk until the acceleration limit or the final ramp.
+        # The fractional part accounts for the switch between discrete cycles.
+        fraction = a - np.floor(a)
+        peak_sq = v + (a * (a - 1) - fraction * (1 - fraction)) / 2
+        ramp = max(0, np.floor(a + min(limit, np.sqrt(max(0, peak_sq)))))
+
+        # A reversal can reach the opposite angle limit before coming to rest.
+        turning = 0.0
+        if v < 0:
+            k = np.floor(a - 0.5 - np.sqrt(max(0, (a - 0.5) ** 2 + 2 * v)))
+            turning = k * (v + (k + 1) * (a - (k + 2) / 3) / 2)
+        distance = ramp * (v + (ramp + 1) * (a - (ramp + 2) / 3) / 2)
+        v += ramp * (a - (ramp + 1) / 2)
+
+        # Hold maximum deceleration while leaving enough speed to ramp back to zero.
+        n = np.floor(limit)
+        tail = n * (limit - (n + 1) / 2)
+        hold = max(0, np.floor((v - tail) / limit))
+        distance += hold * (v - (hold + 1) * limit / 2)
+        v -= hold * limit
+
+        # Final ramp: choose its first acceleration so its sum cancels the residual speed.
+        n = max(1, np.ceil((np.sqrt(1 + 8 * max(0, v)) - 1) / 2))
+        decel = v / n + (n - 1) / 2
+        distance += (n - 1) * (v / 2 - n * (n + 1) / 12)
+        first_acc = a - 1 if ramp else (-limit if hold else -decel)
+        scale = direction * da * dt**2
+        turning *= scale
+        distance *= scale
+        return min(0.0, turning, distance), max(0.0, turning, distance), direction * first_acc * da
+
+    def _limit_c_jerk(self, yaw: np.ndarray, acc: np.ndarray, action: np.ndarray, jerk: np.ndarray) -> None:
+        """Limit jerk in place so the mover can still brake to rest within both angle limits."""
+        dt = self.cycle_time
+        for i in range(self.num_movers):
+            v, a = float(self.set_vel_c[i, 0]), float(acc[i, 0])
+            direction = self._c_braking_direction[i]
+            # Complete the braking ramp unless the command points away from the limit.
+            if not direction or direction * action[i, 0] < 0 or (abs(v) < 1e-12 and abs(a) < 1e-12):
+                next_acc = a + float(jerk[i, 0]) * dt
+                next_vel = v + next_acc * dt
+                next_yaw = yaw[i, 0] + next_vel * dt
+                low, high, _ = self._c_braking_profile(next_vel, next_acc)
+                if next_yaw + high > self.p_max_c:
+                    self._c_braking_direction[i] = 1
+                elif next_yaw + low < -self.p_max_c:
+                    self._c_braking_direction[i] = -1
+                else:
+                    self._c_braking_direction[i] = 0
+                    continue
+
+            _, _, brake_acc = self._c_braking_profile(v, a)
+            jerk[i, 0] = max(-self.j_max_c, min(self.j_max_c, (brake_acc - a) / dt))
+
     def _before_mujoco_step_callback(self, action: np.ndarray) -> None:
         """Apply the next action, i.e. it sets the jerk or acceleration, ensuring the minimum and maximum velocity and acceleration
         (for one cycle).
@@ -1192,67 +1277,62 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         xy_action = action[:, :2]
         if self.learn_mover_c_rotation:
             c_action = action[:, 2:]
-
-        qvel = self.get_mover_qvel(mover_names=self.mover_names, add_noise=True)
-        xy_vel = qvel[:, :2]
-        c_vel = qvel[:, -1:]
-
-        if self.learn_mover_c_rotation and self.p_max_c is not None:
-            mover_yaw = self._get_accumulated_mover_yaw()
+            c_vel = self.set_vel_c
+            if self.p_max_c is not None:
+                mover_yaw = self._get_accumulated_mover_yaw()
 
         if self.learn_jerk:
-            qacc = self.get_mover_qacc(mover_names=self.mover_names, add_noise=False)
+            set_acc = self.get_mover_set_acc()
 
             # xy
-            xy_acc = qacc[:, :2]
+            xy_acc = set_acc[:, :2]
             next_acc_xy_tmp, next_jerk_xy = self.ensure_max_dyn_val(current_values=xy_acc, max_value=self.a_max_xy, next_derivs=xy_action)
-            _, next_acc_xy = self.ensure_max_dyn_val(current_values=xy_vel, max_value=self.v_max_xy, next_derivs=next_acc_xy_tmp)
+            self.set_vel_xy, next_acc_xy = self.ensure_max_dyn_val(
+                current_values=self.set_vel_xy,
+                max_value=self.v_max_xy,
+                next_derivs=next_acc_xy_tmp,
+            )
             if (next_acc_xy_tmp != next_acc_xy).any():
                 next_jerk_xy = (next_acc_xy - xy_acc) / self.cycle_time
             xy_ctrl = next_jerk_xy.copy()
 
             # c
             if self.learn_mover_c_rotation:
-                c_acc = qacc[:, -1:]
+                c_acc = set_acc[:, 2:3]
 
-                if self.p_max_c is not None:
-                    braking_dist = ((c_vel**2) / (2 * self.a_max_c)) + 0.05
-                    dist = self.p_max_c - np.abs(mover_yaw)
-                    mask_pos_limit = np.bitwise_and(np.bitwise_and(c_action > 0, mover_yaw > 0), dist < braking_dist)
-                    mask_neg_limit = np.bitwise_and(np.bitwise_and(c_action < 0, mover_yaw < 0), dist < braking_dist)
-                    mask_limit = np.bitwise_or(mask_pos_limit, mask_neg_limit)
-                    v_safe_c = np.minimum(self.v_max_c, np.sqrt(np.maximum(0, 2 * self.a_max_c * dist)) * 0.6)
-                    v_safe_c[np.bitwise_not(mask_limit)] = self.v_max_c
-                else:
-                    v_safe_c = self.v_max_c
-
-                v_pred = c_vel + (c_action * self.cycle_time)
-                next_vel_c = np.clip(v_pred, -v_safe_c, v_safe_c)
+                next_acc_c_tmp = np.clip(c_acc + c_action * self.cycle_time, -self.a_max_c, self.a_max_c)
+                v_pred = c_vel + next_acc_c_tmp * self.cycle_time
+                next_vel_c = np.clip(v_pred, -self.v_max_c, self.v_max_c)
 
                 next_acc_c = (next_vel_c - c_vel) / self.cycle_time
 
                 next_jerk_c = np.clip((next_acc_c - c_acc) / self.cycle_time, -self.j_max_c, self.j_max_c)
+                if self.p_max_c is not None and self.j_max_c > 0 and self.a_max_c > 0:
+                    self._limit_c_jerk(mover_yaw, c_acc, c_action, next_jerk_c)
+
+                # Jerk clipping can prevent reaching next_vel_c in this cycle.
+                self.set_vel_c += (c_acc + next_jerk_c * self.cycle_time) * self.cycle_time
                 c_ctrl = np.squeeze(next_jerk_c)
         else:
             # xy
-            _, next_acc_xy = self.ensure_max_dyn_val(current_values=xy_vel, max_value=self.v_max_xy, next_derivs=xy_action)
-            xy_ctrl = next_acc_xy.copy()
+            self.set_vel_xy, xy_ctrl = self.ensure_max_dyn_val(
+                current_values=self.set_vel_xy, max_value=self.v_max_xy, next_derivs=xy_action
+            )
 
             # c
             if self.learn_mover_c_rotation:
-                if self.p_max_c is not None:
-                    braking_dist = ((c_vel**2) / (2 * self.a_max_c)) + 0.05
-                    dist = self.p_max_c - np.abs(mover_yaw)
-                    mask_pos_limit = np.bitwise_and(np.bitwise_and(c_action > 0, mover_yaw > 0), dist < braking_dist)
-                    mask_neg_limit = np.bitwise_and(np.bitwise_and(c_action < 0, mover_yaw < 0), dist < braking_dist)
-                    mask_limit = np.bitwise_or(mask_pos_limit, mask_neg_limit)
-                    v_safe_c = np.minimum(self.v_max_c, np.sqrt(np.maximum(0, 2 * self.a_max_c * dist)) * 0.65)
-                    v_safe_c[np.bitwise_not(mask_limit)] = self.v_max_c
-                else:
-                    v_safe_c = self.v_max_c
+                dt = self.cycle_time
+                a_max = self.a_max_c
+                next_vel_c = np.clip(c_vel + c_action * dt, -self.v_max_c, self.v_max_c)
+                if self.p_max_c is not None and a_max > 0:
+                    # Invert the discrete stopping distance over n cycles, including this one.
+                    dist = np.maximum(0.0, self.p_max_c - np.sign(next_vel_c) * mover_yaw)
+                    n = 1 + np.floor((np.sqrt(1 + 8 * dist / (a_max * dt**2)) - 1) / 2)
+                    v_safe_c = dist / (n * dt) + 0.5 * (n - 1) * a_max * dt
+                    next_vel_c = np.clip(next_vel_c, -v_safe_c, v_safe_c)
 
-                next_vel_c = np.clip(c_action * self.cycle_time + c_vel, -v_safe_c, v_safe_c)
-                next_acc_c = (next_vel_c - c_vel) / self.cycle_time
+                next_acc_c = np.clip((next_vel_c - c_vel) / dt, -a_max, a_max)
+                self.set_vel_c = c_vel + next_acc_c * dt
                 c_ctrl = np.squeeze(next_acc_c)
 
         self.data.ctrl[self.mover_actuator_x_ids] = xy_ctrl[:, 0]
@@ -1262,14 +1342,20 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
         assert self.impedance_controllers is not None
 
-        for mover_idx in range(self.num_movers):
-            self.impedance_controllers[mover_idx].update(
+        for mover_idx, controller in enumerate(self.impedance_controllers):
+            if self.learn_mover_c_rotation:
+                # Project onto the closest level orientation. The controller normalizes quat_d.
+                quat_d = self.data.xquat[controller.mover_body_id].copy()
+                quat_d[1:3] = 0.0
+            else:
+                quat_d = np.array([1, 0, 0, 0])
+            controller.update(
                 model=self.model,
                 data=self.data,
                 pos_d=np.array(
                     [0, 0, self.initial_mover_zpos + self.mover_size[mover_idx, 2] if self.mover_size.ndim == 2 else self.mover_size[2]]
                 ),
-                quat_d=np.array([1, 0, 0, 0]),
+                quat_d=quat_d,
             )
 
     def _after_mujoco_step_callback(self):
@@ -1533,21 +1619,20 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
     def _get_obs(self) -> dict[str, np.ndarray] | np.ndarray:
         """Return an observation based on the current state of the environment.
 
+        With ``object_centric_obs=False``, the observation vector groups all mover poses first, then all velocities,
+        then all commanded accelerations if ``learn_jerk=True``. Each block follows mover order. Pose and velocity
+        measurements include the configured noise. ``get_mover_set_acc()`` reads commanded accelerations from
+        ``data.act`` without adding noise.
+
         :return: a dictionary containing the following keys and values:
 
             - 'observation':
 
-                - if ``learn_jerk=True`` and ``learn_mover_c_rotation=False``:
-                    a numpy array of shape (num_movers*6,) containing the (x,y)-position, (x,y)-velocities, and (x,y)-accelerations of
-                    the movers
-                - if ``learn_jerk=True`` and ``learn_mover_c_rotation=True``:
-                    a numpy array of shape (num_movers*10,) containing the (x,y)-position, (sin(yaw), cos(yaw)), (x,y,c)-velocities,
-                    and (x,y,c)-accelerations of the movers
-                - if ``learn_jerk=False`` and ``learn_mover_c_rotation=False``:
-                    a numpy array of shape (num_movers*4,) containing the (x,y)-position and (x,y)-velocities of the movers
-                - if ``learn_jerk=False`` and ``learn_mover_c_rotation=True``:
-                    a numpy array of shape (num_movers*7,) containing the (x,y)-position, (sin(yaw), cos(yaw)),
-                    and (x,y,c)-velocities and of the movers
+                - With ``object_centric_obs=True``, see ``_object_centric_observation()``.
+                - Otherwise, without C rotation, each mover contributes (x, y) to each block.
+                  The shape is ``(num_movers * 4,)`` or ``(num_movers * 6,)`` with jerk control.
+                - With C rotation, each mover contributes (x, y, sin(yaw), cos(yaw)) to the pose block and (x, y, c)
+                  to each subsequent block. The shape is ``(num_movers * 7,)`` or ``(num_movers * 10,)`` with jerk control.
             - 'achieved_goal':
 
                 - if ``learn_pose=True``:
@@ -1582,16 +1667,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             mover_velos = mover_qvel[:, :2]
 
         if self.learn_jerk:
-            # no noise, because only SetAcc is available in a real system
-            mover_qaccs = self.get_mover_qacc(mover_names=self.mover_names, add_noise=False)
-
-            if self.learn_mover_c_rotation:
-                mover_accs = np.zeros((mover_qpos.shape[0], 3))
-                mover_accs[:, :2] = mover_qaccs[:, :2]  # x,y
-                mover_accs[:, 2] = mover_qaccs[:, -1]  # c
-            else:
-                mover_accs = mover_qaccs[:, :2]
-
+            mover_accs = self.get_mover_set_acc()
             observation = np.concatenate((mover_pos.flatten(), mover_velos.flatten(), mover_accs.flatten()), axis=0)
         else:
             observation = np.concatenate((mover_pos.flatten(), mover_velos.flatten()), axis=0)
@@ -1605,14 +1681,8 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         desired_goal = self.object_xy_goal_pos.copy()
 
         if self.learn_pose:
-            achieved_goal = np.append(
-                achieved_goal,
-                [
-                    np.sin(object_yaw + self.rng_noise.normal(loc=0.0, scale=self.object_noise_yaw)),
-                    np.cos(object_yaw + self.rng_noise.normal(loc=0.0, scale=self.object_noise_yaw)),
-                ],
-            )
-
+            object_yaw += self.rng_noise.normal(loc=0.0, scale=self.object_noise_yaw)
+            achieved_goal = np.append(achieved_goal, [np.sin(object_yaw), np.cos(object_yaw)])
             desired_goal = np.append(desired_goal, [np.sin(self.object_goal_yaw), np.cos(self.object_goal_yaw)])
 
         if self.object_centric_obs:
@@ -1715,14 +1785,13 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         batch[:, 5:12] = self._goal_features(np.atleast_2d(achieved_goal), np.atleast_2d(desired_goal))
         return batch.reshape(observation.shape)
 
-    def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
-        """How far an axis-aligned box (a point if ``half_size=0``) at ``xy`` can move in each of the ``self._RAY_DIRECTIONS`` and stay on
-        the tiles, as (tanh(distance / self._RAY_SCALE) - 0.5) / 0.5. Exact: the box leaves the tiles where its center enters a missing
-        tile, grown by ``half_size``.
+    def get_boundary_rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
+        """Return the free distances in meters an axis-aligned box centered at ``xy`` can travel in each of the eight ray directions while
+        remaining on the tiles. Use ``half_size=0`` for a point.
 
         :param xy: the box's center. Shape: (2,)
         :param half_size: the box's (x,y) half-sizes, shape (2,), or a float
-        :return: the free distances, scaled. Shape: (8,)
+        :return: the free distances in meters, not scaled. Shape: (8,)
         """
         pitch = 2 * self.tile_size[:2]
         origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
@@ -1731,7 +1800,18 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         u = np.where(np.abs(self._RAY_DIRECTIONS) < 1e-12, 1e-12, self._RAY_DIRECTIONS)[:, None, :]
         t1, t2 = (lo - xy) / u, (hi - xy) / u  # (8, num missing, 2)
         enter, leave = np.minimum(t1, t2).max(-1), np.maximum(t1, t2).min(-1)
-        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), self._RAY_MAX).min(-1).clip(max=self._RAY_MAX)
+        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), np.inf).min(-1)
+
+        return dist
+
+    def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
+        """Return the clipped and scaled boundary distances for object-centric observations.
+
+        :param xy: the box's center. Shape: (2,)
+        :param half_size: the box's (x,y) half-sizes, shape (2,), or a float
+        :return: the free distances, scaled. Shape: (8,)
+        """
+        dist = self.get_boundary_rays(xy=xy, half_size=half_size).clip(max=self._RAY_MAX)
         return (np.tanh(dist / self._RAY_SCALE) - 0.5) / 0.5
 
     def _get_yaw_from_qpos(self, qpos: np.ndarray) -> np.ndarray:
@@ -1860,6 +1940,17 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
     def close(self) -> None:
         """Close the environment."""
         super().close()
+
+    def get_mover_set_acc(self) -> np.ndarray:
+        """Return commanded accelerations in mover order.
+
+        :return: An array of shape (num_movers, 2) with X and Y in m/s².
+            Enabling C rotation adds a third column in rad/s².
+        """
+        if not self.learn_jerk:
+            raise ValueError('Requires learn_jerk=True')
+
+        return self.data.act[self.mover_actuator_actadr]
 
     def ensure_max_dyn_val(self, current_values: np.ndarray, max_value: float, next_derivs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Ensure the minimum and maximum dynamic values per cycle.

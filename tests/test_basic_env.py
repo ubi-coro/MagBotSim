@@ -2,6 +2,8 @@
 # Copyright (c) 2024 Lara Bergmann, Bielefeld University #
 ##########################################################
 
+from types import SimpleNamespace
+
 import mujoco
 import numpy as np
 import pytest
@@ -10,6 +12,329 @@ from shapely.geometry import box
 from shapely.ops import unary_union
 
 from magbotsim import BasicMagBotEnv, BasicMagBotMultiAgentEnv, BasicMagBotSingleAgentEnv
+
+CHECKS = ('check_wall_collision', 'check_mover_collision', 'check_mover_rotation')
+
+
+def _poses(xy, yaw=0.0):
+    qpos = np.zeros((len(xy), 7))
+    qpos[:, :2] = xy
+    qpos[:, 3] = np.cos(np.asarray(yaw) / 2)
+    qpos[:, 6] = np.sin(np.asarray(yaw) / 2)
+    return qpos
+
+
+def _check(env, method, qpos, names=None, size=None, **kwargs):
+    if names is None:
+        names = env.mover_names
+    if method != 'check_mover_rotation':
+        kwargs['c_size'] = env.c_size if size is None else size
+    return getattr(env, method)(mover_names=names, mover_qpos=qpos, **kwargs)
+
+
+@pytest.fixture
+def checker():
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=2, build_model=False)
+    yield env
+    env.close()
+
+
+def test_model_free_skips_simulation_and_rendering(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail('Model-free checks must not build or access a simulation or viewer.')
+
+    monkeypatch.setattr(mujoco, 'MjModel', SimpleNamespace(from_xml_string=forbidden))
+    monkeypatch.setattr(mujoco, 'MjData', forbidden)
+    monkeypatch.setattr(mujoco, 'mj_step', forbidden)
+    monkeypatch.setattr(BasicMagBotEnv, '_custom_xml_string_callback', forbidden)
+    monkeypatch.setattr(BasicMagBotEnv, 'generate_model_xml_string', forbidden)
+    monkeypatch.setattr(BasicMagBotEnv, '_render_callback', forbidden)
+    monkeypatch.setattr('magbotsim.basic_magbot_env.rendering.MujocoViewerCollection', forbidden)
+
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=2, build_model=False)
+    try:
+        assert env.model is None and env.data is None
+        assert env.render_mode is None
+        assert env.mover_names == ['mover_0', 'mover_1']
+        qpos = _poses([[0.12, 0.12], [0.36, 0.36]])
+        original_qpos = qpos.copy()
+        rng_state = env.rng_noise.bit_generator.state
+        np.testing.assert_array_equal(_check(env, CHECKS[0], qpos, add_qpos_noise=True), [0, 0])
+        assert not _check(env, CHECKS[1], qpos, add_qpos_noise=True)
+        np.testing.assert_array_equal(_check(env, CHECKS[2], qpos, add_qpos_noise=True), [False, False])
+        np.testing.assert_array_equal(qpos, original_qpos)
+        assert env.rng_noise.bit_generator.state == rng_state
+        assert env.render() is None
+        assert env.window_viewer_is_running() is False
+    finally:
+        env.close()
+        env.close()
+
+
+@pytest.mark.parametrize('shape', ['mesh', ['box', 'mesh']])
+@pytest.mark.parametrize('collision_shape, size', [('circle', 0.11), ('box', np.array([0.08, 0.09]))])
+@pytest.mark.parametrize('mesh_config', [False, True])
+def test_model_free_ignores_physical_mesh_geometry(monkeypatch, shape, collision_shape, size, mesh_config):
+    def forbidden(*args, **kwargs):
+        pytest.fail('Model-free checks must not resolve physical dimensions, mesh files or build a model.')
+
+    monkeypatch.setattr(BasicMagBotEnv, '_resolve_mover_size', forbidden)
+    monkeypatch.setattr(BasicMagBotEnv, '_resolve_mover_mesh_path', forbidden)
+    monkeypatch.setattr(mujoco, 'MjModel', SimpleNamespace(from_xml_string=forbidden))
+    monkeypatch.setattr(mujoco, 'MjData', forbidden)
+    monkeypatch.setattr('magbotsim.basic_magbot_env.logger.warn', forbidden)
+    mover_params = {'shape': shape}
+    if mesh_config:
+        mover_params.update(
+            mesh={'mover_stl_path': '/missing/mover.stl', 'bumper_stl_path': '/missing/bumper.stl', 'scale': np.ones(3) * 10},
+            size=np.ones(3),
+            bumper_mass=0.1,
+        )
+    config = dict(
+        layout_tiles=np.ones((2, 2)),
+        num_movers=2,
+        collision_params={'shape': collision_shape, 'size': size},
+        build_model=False,
+    )
+    mesh = BasicMagBotEnv(**config, mover_params=mover_params)
+    reference = BasicMagBotEnv(**config)
+    try:
+        for xy, yaw in (([[0.12, 0.12], [0.36, 0.36]], 0.0), ([[0.02, 0.02], [0.03, 0.03]], np.pi / 4)):
+            for method in CHECKS:
+                qpos = _poses(xy, yaw)
+                np.testing.assert_array_equal(_check(mesh, method, qpos), _check(reference, method, qpos))
+    finally:
+        mesh.close()
+        reference.close()
+
+
+@pytest.mark.parametrize(
+    'collision_params, message',
+    [
+        ({'shape': 'mesh'}, 'Unexpected collision shape'),
+        ({'shape': 'circle', 'size': np.ones(3)}, 'size parameter'),
+        ({'shape': 'box', 'size': np.ones((3, 2))}, 'size array'),
+    ],
+)
+def test_model_free_mesh_keeps_collision_config_validation(collision_params, message):
+    with pytest.raises(AssertionError, match=message):
+        BasicMagBotEnv(
+            layout_tiles=np.ones((2, 2)),
+            num_movers=2,
+            mover_params={'shape': 'mesh'},
+            collision_params=collision_params,
+            build_model=False,
+        )
+
+
+@pytest.mark.parametrize('build_model', [False, True])
+@pytest.mark.parametrize('shape, size_shape', [('circle', ()), ('circle', (2,)), ('box', (2,)), ('box', (2, 2))])
+@pytest.mark.parametrize('invalid', [0.0, -0.1, np.nan, np.inf, -np.inf])
+def test_collision_config_rejects_invalid_sizes(build_model, shape, size_shape, invalid):
+    size = np.full(size_shape, 0.11)
+    size.flat[-1] = invalid
+    size = float(size) if size_shape == () else size
+    with pytest.raises(ValueError, match=r'size.*finite positive'):
+        BasicMagBotEnv(
+            layout_tiles=np.ones((2, 2)),
+            num_movers=2,
+            render_mode=None,
+            build_model=build_model,
+            collision_params={'shape': shape, 'size': size},
+        )
+
+
+@pytest.mark.parametrize('build_model', [False, True])
+@pytest.mark.parametrize('parameter', ['offset', 'offset_wall'])
+@pytest.mark.parametrize('invalid', [-0.1, np.nan, np.inf, -np.inf])
+def test_collision_config_rejects_invalid_offsets(build_model, parameter, invalid):
+    with pytest.raises(ValueError, match=f'{parameter}.*finite and non-negative'):
+        BasicMagBotEnv(
+            layout_tiles=np.ones((2, 2)),
+            num_movers=2,
+            render_mode=None,
+            build_model=build_model,
+            mover_params={'shape': 'mesh'} if not build_model else None,
+            collision_params={parameter: invalid},
+        )
+
+
+@pytest.fixture(params=[False, True])
+def rotation_checker(request):
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=2, render_mode=None, build_model=request.param)
+    yield env
+    env.close()
+
+
+@pytest.mark.parametrize('parameter', ['max_yaw_deviation', 'tol'])
+@pytest.mark.parametrize('invalid', [-0.1, np.nan, np.inf, -np.inf])
+def test_rotation_rejects_invalid_limits(rotation_checker, parameter, invalid):
+    qpos = _poses([[0.18, 0.18], [0.12, 0.12]], np.pi / 4)
+    with pytest.raises(ValueError, match=f'{parameter} must be finite and non-negative'):
+        _check(rotation_checker, 'check_mover_rotation', qpos, **{parameter: invalid})
+    if parameter == 'tol':
+        with pytest.raises(ValueError, match='tol must be finite and non-negative'):
+            rotation_checker.full_rotation_possible(qpos, tol=invalid)
+
+
+@pytest.mark.parametrize('limit, expected', [(0.0, True), (np.deg2rad(10.0), True), (np.pi / 2, False)])
+def test_rotation_accepts_valid_limits_including_zero(rotation_checker, limit, expected):
+    qpos = _poses([[0.18, 0.18], [0.12, 0.12]], np.pi / 4)
+    np.testing.assert_array_equal(
+        _check(rotation_checker, 'check_mover_rotation', qpos, max_yaw_deviation=limit, tol=0.0), [expected, False]
+    )
+    np.testing.assert_array_equal(rotation_checker.full_rotation_possible(qpos, tol=0.0), [False, True])
+
+
+@pytest.mark.parametrize('method', CHECKS)
+@pytest.mark.parametrize('num_movers', [1, 2])
+def test_model_free_requires_explicit_poses(method, num_movers):
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=num_movers, build_model=False)
+    try:
+        with pytest.raises(ValueError, match='mover_qpos is required'):
+            _check(env, method, None)
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('method', CHECKS)
+@pytest.mark.parametrize('num_movers, num_poses', [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3)])
+def test_model_free_pose_count_limit(method, num_movers, num_poses):
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=num_movers, build_model=False)
+    try:
+        qpos = _poses([[0.12, 0.12]] * num_poses)
+        names = [f'mover_{idx}' for idx in range(num_poses)]
+        if num_poses > num_movers:
+            with pytest.raises(ValueError, match='at most num_movers'):
+                _check(env, method, qpos, names)
+        else:
+            expected = num_poses > 1 if method == 'check_mover_collision' else np.zeros(num_poses)
+            np.testing.assert_array_equal(_check(env, method, qpos, names), expected)
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('method', ['get_mover_qpos', 'get_mover_qvel', 'get_mover_qacc', 'update_cached_mover_mujoco_data'])
+def test_model_free_rejects_simulation_state_access(checker, method):
+    args = () if method == 'update_cached_mover_mujoco_data' else (checker.mover_names,)
+    with pytest.raises(RuntimeError, match='build_model=False'):
+        getattr(checker, method)(*args)
+
+
+@pytest.mark.parametrize('method', CHECKS)
+@pytest.mark.parametrize('invalid', ['shape', 'count', 'nan', 'inf', 'zero_quaternion', 'nonunit_quaternion'])
+def test_model_free_validates_external_poses(checker, method, invalid):
+    qpos = _poses([[0.12, 0.12], [0.36, 0.36]])
+    message = 'unit quaternions'
+    if invalid == 'shape':
+        qpos = qpos[:, :6]
+        message = 'shape'
+    elif invalid == 'count':
+        qpos = qpos[:1]
+        message = 'shape'
+    elif invalid in ('nan', 'inf'):
+        qpos[0, 0] = float(invalid)
+        message = 'finite'
+    elif invalid == 'zero_quaternion':
+        qpos[0, 3:] = 0
+    else:
+        qpos[0, 3] = 2
+    with pytest.raises(ValueError, match=message):
+        _check(checker, method, qpos)
+
+
+@pytest.mark.parametrize('method', CHECKS[:2])
+@pytest.mark.parametrize('shape', ['circle', 'box'])
+@pytest.mark.parametrize('invalid', ['count', 'negative', 'nan'])
+def test_model_free_validates_collision_sizes(checker, method, shape, invalid):
+    checker.c_shape = shape
+    size = np.full((2,) if shape == 'circle' else (2, 2), 0.11)
+    if invalid == 'count':
+        size = size[:1]
+    else:
+        size[0] = -0.1 if invalid == 'negative' else np.nan
+    with pytest.raises(ValueError, match='c_size'):
+        _check(checker, method, _poses([[0.12, 0.12], [0.36, 0.36]]), size=size)
+
+
+@pytest.mark.parametrize('shape', ['circle', 'box'])
+@pytest.mark.parametrize('individual_sizes', [False, True])
+@pytest.mark.parametrize('hole', [False, True])
+def test_model_free_matches_simulation(shape, individual_sizes, hole):
+    layout = np.ones((4, 4))
+    if hole:
+        layout[2, 2] = 0
+    size = 0.11 if shape == 'circle' else np.array([0.08, 0.09])
+    if individual_sizes:
+        size = np.linspace(0.11, 0.12, 10) if shape == 'circle' else np.linspace([0.08, 0.09], [0.09, 0.1], 10)
+    config = dict(
+        layout_tiles=layout,
+        num_movers=10,
+        render_mode=None,
+        collision_params={'shape': shape, 'size': size, 'offset': 0.003, 'offset_wall': 0.002},
+    )
+    regular = BasicMagBotEnv(**config)
+    offline = BasicMagBotEnv(**config, build_model=False)
+    try:
+        assert isinstance(regular.model, mujoco.MjModel)
+        assert isinstance(regular.data, mujoco.MjData)
+        assert regular.cycle_time > 0
+        assert regular.mover_names == offline.mover_names
+        np.testing.assert_array_equal(regular.rotation_points, offline.rotation_points)
+        # Compare external poses against actual model state, including the getter path.
+        actual_qpos = regular.get_mover_qpos(regular.mover_names)
+        for method in CHECKS:
+            np.testing.assert_array_equal(_check(regular, method, None), _check(offline, method, actual_qpos))
+        rng = np.random.default_rng(42)
+        # One mover, a non-contiguous subset and all movers (spatial hash).
+        for indices in ([4], [1, 4, 8], list(range(10))):
+            names = [regular.mover_names[i] for i in indices]
+            subset_size = size[indices] if individual_sizes else size
+            for _ in range(20):
+                qpos = _poses(rng.uniform(-0.02, 0.98, (len(indices), 2)), rng.uniform(-np.pi, np.pi, len(indices)))
+                for method in CHECKS:
+                    for offset in (False, True):
+                        kwargs = {} if method == 'check_mover_rotation' else {'add_safety_offset': offset}
+                        expected = _check(regular, method, qpos, names, subset_size, **kwargs)
+                        actual = _check(offline, method, qpos, names, subset_size, **kwargs)
+                        np.testing.assert_array_equal(actual, expected)
+        # Model-dependent operations remain available with the default constructor.
+        regular.update_cached_mover_mujoco_data()
+        assert regular.get_mover_qvel(regular.mover_names).shape == (10, 6)
+        assert regular.get_mover_qacc(regular.mover_names).shape == (10, 6)
+    finally:
+        regular.close()
+        offline.close()
+
+
+@pytest.mark.parametrize('rotation_points, expected', [(None, False), (np.empty((0, 2)), True), (np.array([[0.12, 0.12]]), False)])
+def test_model_free_rotation_points(rotation_points, expected):
+    env = BasicMagBotEnv(layout_tiles=np.ones((1, 1)), num_movers=1, rotation_points=rotation_points, build_model=False)
+    try:
+        assert _check(env, 'check_mover_rotation', _poses([[0.12, 0.12]], np.pi / 4))[0] == expected
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('num_movers', [1, 2])
+def test_collision_check_preserves_subsequent_noisy_measurements(num_movers):
+    config = dict(layout_tiles=np.ones((2, 2)), num_movers=num_movers, render_mode=None)
+    env = BasicMagBotEnv(**config)
+    reference = BasicMagBotEnv(**config)
+    try:
+        env.rng_noise = np.random.default_rng(42)
+        reference.rng_noise = np.random.default_rng(42)
+        # Historically a one-mover environment returns before reading poses; a subset reads them.
+        if num_movers > 1:
+            reference.get_mover_qpos(reference.mover_names[:1], add_noise=True)
+        assert not env.check_mover_collision(env.mover_names[:1], env.c_size, add_qpos_noise=True)
+        np.testing.assert_array_equal(
+            env.get_mover_qpos(env.mover_names, add_noise=True),
+            reference.get_mover_qpos(reference.mover_names, add_noise=True),
+        )
+    finally:
+        env.close()
+        reference.close()
 
 
 @pytest.mark.parametrize(

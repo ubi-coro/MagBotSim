@@ -180,7 +180,7 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         # observation space
         # observation:
         #   - velocities in x and y direction of each mover
-        #   - accelerations in x and y direction of each mover if learn_jerk = True
+        #   - commanded XY accelerations of each mover if learn_jerk = True
         # achieved_goal:
         #   the current (x,y)-position of each mover
         # desired_goal:
@@ -297,6 +297,10 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
             self.mover_actuator_x_ids[idx_a] = self.model.actuator(actuator_x_name).id
             self.mover_actuator_y_ids[idx_a] = self.model.actuator(self.mover_actuator_y_names[idx_a]).id
 
+        if self.learn_jerk:
+            ids = np.column_stack((self.mover_actuator_x_ids, self.mover_actuator_y_ids))
+            self.mover_actuator_actadr = self.model.actuator_actadr[ids]
+
         for mover_idx in range(self.num_movers):
             self.impedance_controllers[mover_idx].update_cached_mujoco_data(self.model)
 
@@ -367,6 +371,7 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         )
         self.model = mujoco.MjModel.from_xml_string(model_xml_str)
         self.data = mujoco.MjData(self.model)
+        self.set_vel_xy = np.zeros((self.num_movers, 2), dtype=np.float64)
         mujoco.mj_forward(self.model, self.data)
 
         # update cached mujoco data
@@ -471,29 +476,24 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         return action
 
     def _before_mujoco_step_callback(self, action: np.ndarray) -> None:
-        """Apply the next action, i.e. it sets the jerk or acceleration, ensuring the minimum and maximum velocity and acceleration
-        (for one cycle).
+        """Limit the action for one cycle using commanded XY velocity and, in jerk mode, commanded acceleration.
 
         :param action: a numpy array of shape (num_movers * 2,), which specifies the next action (jerk or acceleration)
         """
         if action.shape != (self.num_movers, 2):
             action = action.reshape((self.num_movers, 2))
 
-        vel = self.get_mover_qvel(mover_names=self.mover_names, add_noise=True)[:, :2]
         if self.learn_jerk:
-            acc = self.get_mover_qacc(mover_names=self.mover_names, add_noise=False)[:, :2]
+            acc = self.get_mover_set_acc()
             next_acc_tmp, next_jerk = self.ensure_max_dyn_val(current_values=acc, max_value=self.a_max_xy, next_derivs=action)
-            _, next_acc = self.ensure_max_dyn_val(
-                current_values=vel,
-                max_value=self.v_max_xy,
-                next_derivs=next_acc_tmp,
+            self.set_vel_xy, next_acc = self.ensure_max_dyn_val(
+                current_values=self.set_vel_xy, max_value=self.v_max_xy, next_derivs=next_acc_tmp
             )
             if (next_acc_tmp != next_acc).any():
                 next_jerk = (next_acc - acc) / self.cycle_time
-            ctrl = next_jerk.copy()
+            ctrl = next_jerk
         else:
-            _, next_acc = self.ensure_max_dyn_val(current_values=vel, max_value=self.v_max_xy, next_derivs=action)
-            ctrl = next_acc.copy()
+            self.set_vel_xy, ctrl = self.ensure_max_dyn_val(current_values=self.set_vel_xy, max_value=self.v_max_xy, next_derivs=action)
 
         self.data.ctrl[self.mover_actuator_x_ids] = ctrl[:, 0]
         self.data.ctrl[self.mover_actuator_y_ids] = ctrl[:, 1]
@@ -712,17 +712,24 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         assert reward.shape == (batch_size,)
         return reward if batch_size > 1 else reward[0]
 
+    def get_mover_set_acc(self) -> np.ndarray:
+        """Return commanded XY accelerations in mover order, with shape (num_movers, 2) in m/s²."""
+        if not self.learn_jerk:
+            raise ValueError('Requires learn_jerk=True')
+
+        return self.data.act[self.mover_actuator_actadr]
+
     def _get_obs(self) -> dict[str, np.ndarray] | np.ndarray:
         """Return an observation based on the current state of the environment.
 
         :return: a dictionary containing the following keys and values:
             - 'observation':
 
-                - if ``learn_jerk=True``: a numpy array of shape (num_movers*2*2,) containing the (x,y)-velocities and
-                                          (x,y)-accelerations of each mover
-                                          ((x,y)-velo mover 1, (x,y)-velo mover 2, ..., (x,y)-acc mover 1, (x,y)-acc mover 2, ...)
-                - if ``learn_jerk=False``: a numpy array of shape (num_movers*2,) containing the (x,y)-velocities and of each mover
-                                           ((x,y)-velo mover 1, (x,y)-velo mover 2, ...)
+                - if ``learn_jerk=True``:
+                    a numpy array of shape (num_movers*4,) containing all measured XY velocities followed by all commanded
+                    XY accelerations, each in mover order
+                - if ``learn_jerk=False``:
+                    a numpy array of shape (num_movers*2,) containing the measured XY velocities in mover order
             - 'achieved_goal':
                 a numpy array of shape (num_movers*2,) containing the current (x,y)-positions of all movers
                 ((x,y)-pos mover 1, (x,y)-pos mover 2, ...)
@@ -733,10 +740,9 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         mover_xy_pos = self.get_mover_qpos(mover_names=self.mover_names, add_noise=True)[:, :2]
         mover_xy_velos = self.get_mover_qvel(mover_names=self.mover_names, add_noise=True)[:, :2]
         if self.learn_jerk:
-            # no noise, because only SetAcc is available in a real system
-            mover_xy_accs = self.get_mover_qacc(mover_names=self.mover_names, add_noise=False)[:, :2]
-
-        observation = np.concatenate((mover_xy_velos, mover_xy_accs), axis=0) if self.learn_jerk else mover_xy_velos.copy()
+            observation = np.concatenate((mover_xy_velos, self.get_mover_set_acc()), axis=0)
+        else:
+            observation = mover_xy_velos
         achieved_goal = mover_xy_pos.copy()
         desired_goal = self.goals.copy()
 

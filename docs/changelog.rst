@@ -1,8 +1,40 @@
 Changelog
 =========
 
-Pre-Release v1.4.0a13 (2026-12-10)
-----------------------------------
+Pre-Release v1.5.1a1 (2026-12-16)
+---------------------------------
+
+General
+^^^^^^^
+1. Added ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``): the
+   planning environment on the B0 layout with a relative observation, one block of values per mover seen from that mover
+   (for a shared actor). See :ref:`lh_global_trajectory_planning_env`.
+
+Release v1.5.0 (2026-12-15)
+---------------------------
+
+General
+^^^^^^^
+1. Updated ``StateBasedGlobalPushingEnv`` and its derived environments:
+    - Added ``get_mover_set_acc()`` to retrieve commanded mover accelerations.
+    - Updated observations to include desired accelerations when ``learn_jerk=True``.
+    - Updated dynamics limiting to use commanded velocities and accelerations.
+    - Implemented analytical braking distance calculations for C-axis rotation.
+    - Added ``get_boundary_rays()`` to expose unscaled, unclipped boundary distances in meters while preserving existing object-centric observations.
+2. Updated ``StateBasedStaticObstaclePushingEnv`` and ``LongHorizonGlobalTrajectoryPlanningEnv``:
+    - Use commanded velocities and accelerations for dynamics limiting.
+    - Include desired accelerations in observations when ``learn_jerk=True``.
+    - Added ``get_mover_set_acc()`` to retrieve commanded XY accelerations.
+
+Bug Fixes
+^^^^^^^^^
+1. Fixed bugs in ``StateBasedGlobalPushingEnv`` and its derived environments:
+    - Fixed incorrect C-axis actuator scaling and jerk integration in pushing environments.
+    - Fixed mover instability during C-axis rotation by decoupling yaw from the impedance controller.
+    - Fixed inconsistent object orientation measurements by applying the same yaw noise to both sine and cosine components.
+
+Release v1.4.0 (2026-12-14)
+---------------------------
 
 General
 ^^^^^^^
@@ -57,9 +89,8 @@ General
 12. Added docking stations for MagBot pick-up and put-back (``GripperMagBotAPM4330DockingStation``, ``SixDPlatformMagBotAPM4330DockingStation``),
     handover between stations and movers via ``DockingHandover``, and optional collision proxies via ``station_proxies``.
     See :ref:`reconfigurability_api_reference`.
-13. Added ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``): the
-    planning environment on the B0 layout with a relative observation, one block of values per mover seen from that mover
-    (for a shared actor). See :ref:`lh_global_trajectory_planning_env`.
+13. Enable forward and inverse kinematics without creating a ``BasicMagBotEnv`` instance using the existing MagBot classes, with automatic Gripper finger calibration.
+14. Add model-free collision and rotation checks to ``BasicMagBotEnv``
 
 Bug Fixes
 ^^^^^^^^^

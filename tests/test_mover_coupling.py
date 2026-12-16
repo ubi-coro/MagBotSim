@@ -559,9 +559,7 @@ def test_examples_reload_magbots_at_requested_positions(example) -> None:
             # Preserve the nominal rail geometry, including the examples' rounded mover spacing.
             expected_rail_positions = initial_rail_positions.copy()
             expected_rail_positions[:, :, :2] += (positions - initial_positions)[assignments]
-            np.testing.assert_allclose(
-                env.data.xpos[magbots.rail_mount_body_ids], expected_rail_positions, rtol=0.0, atol=1e-9
-            )
+            np.testing.assert_allclose(env.data.xpos[magbots.rail_mount_body_ids], expected_rail_positions, rtol=0.0, atol=1e-9)
     finally:
         env.close()
 

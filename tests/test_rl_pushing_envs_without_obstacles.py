@@ -362,6 +362,73 @@ def test_reload_updates_boundary_geometry_without_duplicate_reset_builds(monkeyp
         env.close()
 
 
+@pytest.mark.parametrize('rotation', [False, True])
+def test_commanded_acceleration_observation(rotation):
+    """Check actuator order and the acceleration block after one cycle from rest."""
+    env = StateBasedGlobalPushingEnv(num_movers=2, render_mode=None, num_cycles=1, learn_jerk=True, learn_mover_c_rotation=rotation)
+    try:
+        env.reset(seed=42)
+        action = np.array([[10.0, -20.0], [-30.0, 40.0]])
+        if rotation:
+            action = np.column_stack((action, [0.02, -0.01]))
+        obs, *_ = env.step(action.ravel())
+        expected = action * env.cycle_time
+        np.testing.assert_allclose(env.get_mover_set_acc(), expected)
+        np.testing.assert_allclose(obs['observation'][-expected.size :], expected.ravel())
+        if rotation:
+            np.testing.assert_allclose(env.set_vel_c, expected[:, 2:] * env.cycle_time)
+            # Zero jerk preserves the commanded acceleration.
+            env.step(np.zeros_like(action).ravel())
+            np.testing.assert_allclose(env.get_mover_set_acc(), expected)
+            np.testing.assert_allclose(env.set_vel_c, 2 * expected[:, 2:] * env.cycle_time)
+
+        env.reset(seed=43)
+        np.testing.assert_array_equal(env.get_mover_set_acc(), np.zeros_like(expected))
+        if rotation:
+            # A measured angular acceleration must not feed back into the jerk command.
+            env.data.qacc[env.mover_qvel_qacc_indices[:, -1]] = [0.1, -0.1]
+            env.step(np.zeros_like(action).ravel())
+            np.testing.assert_array_equal(env.data.ctrl[env.mover_actuator_c_ids], np.zeros(env.num_movers))
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('learn_jerk', [False, True])
+def test_velocity_limits_use_commands_but_observations_use_measurements(learn_jerk):
+    env = StateBasedGlobalPushingEnv(
+        num_movers=2,
+        render_mode=None,
+        num_cycles=1,
+        std_noise=0.0,
+        learn_jerk=learn_jerk,
+        learn_mover_c_rotation=True,
+        v_max_xy=0.00015,
+        v_max_c=0.00015,
+        j_max_xy=100.0,
+        j_max_c=100.0,
+    )
+    try:
+        env.reset(seed=42)
+        direction = np.array([[0.6, 0.8, 1.0], [-0.8, 0.6, -1.0]])
+        env.data.qvel[env.mover_qvel_qacc_indices[:, [0, 1, -1]]] = direction * 0.01
+        action = direction * (100.0 if learn_jerk else 0.1)
+
+        # Both modes command 0.1 acceleration in the first cycle and reach the speed limit in the second.
+        for speed in (0.1 * env.cycle_time, env.v_max_xy):
+            obs, *_ = env.step(action.ravel())
+            commanded = np.column_stack((env.set_vel_xy, env.set_vel_c))
+            np.testing.assert_allclose(commanded, direction * speed)
+            measured = env.get_mover_qvel(env.mover_names, add_noise=False)[:, [0, 1, -1]]
+            assert not np.allclose(measured, commanded)
+            np.testing.assert_allclose(obs['observation'][8:14].reshape(2, 3), measured)
+
+        env.reset(seed=43)
+        np.testing.assert_array_equal(env.set_vel_xy, np.zeros((2, 2)))
+        np.testing.assert_array_equal(env.set_vel_c, np.zeros((2, 1)))
+    finally:
+        env.close()
+
+
 @pytest.mark.parametrize(
     'num_movers, mover_mass, jerk, num_cycles, test_x, test_y',
     [
@@ -842,6 +909,99 @@ def test_c_acceleration_actuator(num_movers, mover_mass, acc, num_cycles, p_max_
             assert velo_mj_actuator[step, idx_mover] < env.v_max_c + 0.001
 
     env.close()
+
+
+def test_c_acceleration_brakes_to_rest_at_angle_limits():
+    """Check both directions at every cycle, including the first braking command."""
+    env = StateBasedGlobalPushingEnv(
+        num_movers=2,
+        layout_tiles=np.ones((9, 9)),
+        render_mode=None,
+        num_cycles=1,
+        std_noise=0.0,
+        learn_jerk=False,
+        learn_mover_c_rotation=True,
+        p_max_c=np.pi,
+    )
+    try:
+        env.reload_model(mover_start_xy_pos=np.array([[0.96, 0.96], [1.2, 1.2]]))
+        action = np.array([0.0, 0.0, 5.0, 0.0, 0.0, -5.0])
+        yaw = np.zeros(2)
+        for _ in range(1200):
+            env.step(action)
+            assert np.max(np.abs(env.data.ctrl[env.mover_actuator_c_ids])) <= env.a_max_c
+            # Integrate measured velocity to detect overshoot across the +/-pi wrap.
+            yaw += env.get_mover_qvel(env.mover_names, add_noise=False)[:, -1] * env.cycle_time
+            assert np.max(np.abs(yaw)) <= env.p_max_c + 1e-10
+        np.testing.assert_allclose(yaw, [np.pi, -np.pi], rtol=0.0, atol=1e-10)
+        np.testing.assert_allclose(env.set_vel_c, 0.0, atol=1e-10)
+    finally:
+        env.close()
+
+
+def test_mesh_mover_stays_level_through_full_c_rotation():
+    """The mesh principal axes differ from the mover axes. Check free yaw through the +/-pi wrap."""
+    env = StateBasedGlobalPushingEnv(
+        num_movers=2,
+        layout_tiles=np.ones((4, 3)),
+        mover_params={
+            'shape': 'mesh',
+            'mesh': {'mover_stl_path': 'beckhoff_apm4220_mover', 'bumper_stl_path': 'beckhoff_apm4220_bumper'},
+            'mass': 0.605,
+            'bumper_mass': 0.034,
+        },
+        collision_params={'shape': 'box', 'size': np.full(2, 0.113 / 2 + 1e-6), 'offset': 0.0, 'offset_wall': 0.0},
+        use_profile_frame=True,
+        learn_mover_c_rotation=True,
+        learn_jerk=False,
+        num_cycles=1,
+        render_mode=None,
+    )
+    try:
+        env.reset(seed=42)
+        action = np.array([0, 0, 0, 0, 0, -5])
+        for step in range(1, 1701):
+            env.step(action)
+            velocity = env.get_mover_qvel(env.mover_names[-1], add_noise=False)[0]
+            assert abs(velocity[5] + 5 * step * env.cycle_time) < 1e-5
+            assert np.linalg.norm(velocity[3:5]) < 1e-3
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('a_max_c', [122.17305, 5.2])
+def test_c_jerk_brakes_to_rest_at_angle_limits(a_max_c):
+    """Cover both triangular braking and braking with a constant deceleration phase."""
+    env = StateBasedGlobalPushingEnv(
+        num_movers=2,
+        layout_tiles=np.ones((9, 9)),
+        render_mode=None,
+        num_cycles=1,
+        std_noise=0.0,
+        learn_jerk=True,
+        learn_mover_c_rotation=True,
+        p_max_c=np.deg2rad(10),
+        a_max_c=a_max_c,
+    )
+    try:
+        env.reload_model(mover_start_xy_pos=np.array([[0.96, 0.96], [1.2, 1.2]]))
+        for direction in (1, -1):
+            signs = np.array([direction, -direction])
+            action = np.zeros((2, 3))
+            action[:, 2] = signs * 122.0
+            for _ in range(750):
+                env.step(action.ravel())
+                yaw = env._get_yaw_from_qpos(env.get_mover_qpos(mover_names=env.mover_names, add_noise=False))
+                assert np.max(np.abs(yaw)) <= env.p_max_c + 1e-10
+                assert np.min(signs * env.set_vel_c[:, 0]) >= -1e-10
+                assert np.max(np.abs(env.get_mover_set_acc()[:, 2])) <= env.a_max_c + 1e-10
+                assert np.max(np.abs(env.data.ctrl[env.mover_actuator_c_ids])) <= env.j_max_c
+
+            np.testing.assert_allclose(yaw, signs * env.p_max_c, atol=1e-6)
+            np.testing.assert_allclose(env.set_vel_c, 0.0, atol=1e-10)
+            np.testing.assert_allclose(env.get_mover_set_acc()[:, 2], 0.0, atol=1e-10)
+    finally:
+        env.close()
 
 
 @pytest.mark.parametrize(

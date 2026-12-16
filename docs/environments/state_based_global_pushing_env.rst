@@ -37,22 +37,25 @@ to keep variable names simple.
 Observation Space
 -----------------
 
-The following table describes the observation dictionary for ``object_centric_obs=False`` (the default).
+With ``object_centric_obs=False`` (the default), ``observation`` contains the poses of all movers,
+followed by their velocities and, when ``learn_jerk=True``, their desired accelerations.
+Each block follows mover order. Pose and velocity measurements include the noise configured
+by ``std_noise``. Desired accelerations are provided without additional measurement noise.
 
 ================ =============================================================================================================
 Key              Value
 ================ =============================================================================================================
 observation      - if ``learn_jerk=True`` and ``learn_mover_c_rotation=False``:
-                   a numpy array of shape (num_movers * 6,) containing the (x,y)-position, (x,y)-velocities, and
-                   (x,y)-accelerations of each mover
+                   a numpy array of shape (num_movers * 6,) containing the current (x,y)-position, (x,y)-velocities, and
+                   desired (x,y)-accelerations of each mover
                  - if ``learn_jerk=True`` and ``learn_mover_c_rotation=True``:
-                   a numpy array of shape (num_movers*10,) containing the (x,y)-position, (sin(yaw), cos(yaw)),
-                   (x,y, :math:`\gamma`)-velocities, and (x,y, :math:`\gamma`)-accelerations of the movers
+                   a numpy array of shape (num_movers*10,) containing the current (x,y)-position, (sin(yaw), cos(yaw)),
+                   (x,y, :math:`\gamma`)-velocities, and desired (x,y, :math:`\gamma`)-accelerations of the movers
                  - if ``learn_jerk=False`` and ``learn_mover_c_rotation=False``:
-                   a numpy array of shape (num_movers * 4,) containing the (x,y)-position and (x,y)-velocities of
+                   a numpy array of shape (num_movers * 4,) containing the current (x,y)-position and (x,y)-velocities of
                    each mover
                  - if ``learn_jerk=False`` and ``learn_mover_c_rotation=True``:
-                   a numpy array of shape (num_movers*7,) containing the (x,y)-position, (sin(yaw), cos(yaw)),
+                   a numpy array of shape (num_movers*7,) containing the current (x,y)-position, (sin(yaw), cos(yaw)),
                    and (x,y, :math:`\gamma`)-velocities of the movers
 achieved_goal    - if ``learn_pose=False``:
                    a numpy array of shape (2,) containing the current (x,y)-position of the object

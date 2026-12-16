@@ -14,6 +14,7 @@ from magbotsim.utils.rotations_utils import ContinuousYawExtractor
 
 class SixDPlatformMagBotsAPM4330(CouplableMagBots):
     """Base class for 6D-Platform MagBots. This class can handle multiple 6D-Platform MagBots, allowing calculations to be vectorized.
+    Forward and inverse kinematics (FK and IK) can be used without creating a ``BasicMagBotEnv`` instance.
 
     :param num_magbots: number of 6D-Platform MagBots
     :param num_movers: the number of movers in the environment
@@ -745,10 +746,18 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         :return: the desired mover poses. Shape: (num_samples,2,6)
             [:,0,:]: poses for the mover that controls the platform's alpha-rotation; [:,1,:]: poses for the mover that controls the
             platform's beta-rotation
+        :raises ValueError: if input shapes are invalid or poses or mover heights are non-finite
         """
+        platform_pose_d = np.asarray(platform_pose_d, dtype=float)
+        if platform_pose_d.ndim != 2 or platform_pose_d.shape[1] != 6:
+            raise ValueError('[6D Platform MagBot]: Platform poses must have shape (num_samples, 6).')
         num_samples = platform_pose_d.shape[0]
-        if isinstance(mover_z_d, float):
-            mover_z_d = np.array([mover_z_d] * num_samples)
+        mover_z_d = np.asarray(mover_z_d, dtype=float)
+        if mover_z_d.shape not in ((), (num_samples,)):
+            raise ValueError('[6D Platform MagBot]: Mover heights must be scalar or have shape (num_samples,).')
+        if not np.all(np.isfinite(platform_pose_d)) or not np.all(np.isfinite(mover_z_d)):
+            raise ValueError('[6D Platform MagBot]: Platform poses and mover heights must be finite.')
+        mover_z_d = np.broadcast_to(mover_z_d, (num_samples,))
 
         mover_pose_euler_d = np.zeros((num_samples, 2, 6))
         mover_pose_euler_d[:, 0, 2] = mover_z_d
@@ -783,8 +792,12 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
 
         :param mover_poses: poses in alpha-/beta-mover order, shape (num_samples,2,6); positions in m, Euler angles (xyz) in rad
         :return: platform poses (x,y,z,a,b,c), shape (num_samples,6); positions in m, Euler angles (xyz) in rad
-        :raises ValueError: if mover flight altitudes are non-finite or differ by more than 1e-9 m within a sample
+        :raises ValueError: if input shape is invalid, poses are non-finite, or mover flight altitudes differ by more than 1e-9 m
+            within a sample
         """
+        mover_poses = np.asarray(mover_poses, dtype=float)
+        if mover_poses.ndim != 3 or mover_poses.shape[1:] != (2, 6):
+            raise ValueError('[6D Platform MagBot]: Mover poses must have shape (num_samples, 2, 6).')
         num_samples = mover_poses.shape[0]
         c_m = mover_poses[:, :, 5]
 
@@ -793,6 +806,8 @@ class SixDPlatformMagBotsAPM4330(CouplableMagBots):
         mover_z = mover_poses[:, 0, 2]
         if not np.all(np.isfinite(mover_poses[:, :, 2])) or not np.allclose(mover_z, mover_poses[:, 1, 2], atol=1e-9, rtol=0):
             raise ValueError('[6D Platform MagBot]: Mover flight altitudes must be finite and equal within 1e-9 m per sample.')
+        if not np.all(np.isfinite(mover_poses)):
+            raise ValueError('[6D Platform MagBot]: Mover poses must be finite.')
 
         platform_pose = np.zeros((num_samples, 6))
         # platform xyz-pos

@@ -18,6 +18,7 @@ gainprm
 geom
 geomgroup
 geoms
+getters
 Halbach
 handover
 idx
@@ -76,8 +77,10 @@ subclassing
 th
 timestep
 translational
+unclipped
 undock
 undocking
+unscaled
 utils
 vectorized
 velo

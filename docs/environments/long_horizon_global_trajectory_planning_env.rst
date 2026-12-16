@@ -47,16 +47,19 @@ The observation space of this environment is a dictionary containing the followi
 Key              Value
 ================ =============================================================================================================
 observation      - if ``learn_jerk=True``:
-                   a numpy array of shape (num_movers*2*2,) containing the (x,y)-velocities and (x,y)-accelerations of
-                   each mover ((x,y)-velo mover 1, (x,y)-velo mover 2, ..., (x,y)-acc mover 1, (x,y)-acc mover 2, ...)
+                   a numpy array of shape (num_movers*4,) containing all current XY velocities followed by all
+                   desired XY accelerations, each in mover order
                  - if ``learn_jerk=False``:
-                   a numpy array of shape (num_movers*2,) containing the (x,y)-velocities and of each mover
-                   ((x,y)-velo mover 1, (x,y)-velo mover 2, ...)
+                   a numpy array of shape (num_movers*2,) containing the current XY velocities in mover order
  achieved_goal   a numpy array of shape (num_movers*2,) containing the current (x,y)-positions of all movers w.r.t. the
                  frame ((x,y)-pos mover 1, (x,y)-pos mover 2, ...)
  desired_goal    a numpy array of shape (num_movers*2,) containing the desired (x,y)-positions of all movers w.r.t the
                  base frame ((x,y) goal pos mover 1, (x,y) goal pos mover 2, ...)
 ================ =============================================================================================================
+
+Mover position and velocity measurements include the noise configured by ``std_noise``.
+In jerk mode, ``get_mover_set_acc()`` reads the commanded XY accelerations from the
+MuJoCo actuator state without adding measurement noise.
 
 Action Space
 ------------
