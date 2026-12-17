@@ -230,6 +230,7 @@ class GripperMagBotApplicationExampleEnv(BasicMagBotEnv):
         assert gripper_setposes.shape == (self.num_magbots, 7)
 
         for _ in range(0, num_cycles):
+            self._update_kinematics()
             # calculate controls
             # gripper set pose to mover set pose
             mover_poses = self.magbots.gripperSetPose2MoverSetPose(

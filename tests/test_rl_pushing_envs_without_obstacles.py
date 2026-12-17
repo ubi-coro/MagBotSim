@@ -362,6 +362,27 @@ def test_reload_updates_boundary_geometry_without_duplicate_reset_builds(monkeyp
         env.close()
 
 
+def test_impedance_control_uses_current_kinematics():
+    """Each control cycle should match a step with explicitly refreshed kinematics."""
+    env = StateBasedGlobalPushingEnv(num_movers=2, render_mode=None, num_cycles=1, learn_mover_c_rotation=True)
+    try:
+        action = np.full(env.action_space.shape, 0.5, dtype=np.float32)
+        states = []
+        for refresh in (False, True):
+            env.reset(seed=42)
+            for _ in range(5):
+                if refresh:
+                    mujoco.mj_forward(env.model, env.data)
+                env.step(action)
+            spec = mujoco.mjtState.mjSTATE_INTEGRATION
+            state = np.empty(mujoco.mj_stateSize(env.model, spec))
+            mujoco.mj_getState(env.model, env.data, state, spec)
+            states.append(state)
+        np.testing.assert_array_equal(*states)
+    finally:
+        env.close()
+
+
 @pytest.mark.parametrize('rotation', [False, True])
 def test_commanded_acceleration_observation(rotation):
     """Check actuator order and the acceleration block after one cycle from rest."""

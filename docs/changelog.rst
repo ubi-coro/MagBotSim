@@ -1,6 +1,17 @@
 Changelog
 =========
 
+Pre-Release v1.6.0a0 (2026-12-17)
+---------------------------------
+
+General
+^^^^^^^
+
+Bug Fixes
+^^^^^^^^^
+1. Fixed inconsistent pose and velocity feedback in mover impedance control by updating MuJoCo kinematics before each control cycle. 
+   This also improves reproducibility when restoring simulation states.
+
 Release v1.5.0 (2026-12-15)
 ---------------------------
 

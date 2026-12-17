@@ -379,6 +379,11 @@ class BasicMagBotEnv:
     # RL                                              #
     ###################################################
 
+    def _update_kinematics(self) -> None:
+        """Refresh body poses and Jacobian inputs for the current qpos before computing controls."""
+        mujoco.mj_kinematics(self.model, self.data)
+        mujoco.mj_comPos(self.model, self.data)
+
     def render(self) -> np.ndarray | None:
         """Compute frames depending on the initially specified ``render_mode``. Before the corresponding viewer is updated,
         the ``_render_callback()`` is called to give the opportunity to add more functionality.

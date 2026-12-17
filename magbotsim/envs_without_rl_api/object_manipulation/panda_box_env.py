@@ -239,6 +239,7 @@ class PandaBoxExampleEnv(BasicMagBotEnv):
         :return: a bool value indicating whether there has been a collision
         """
         for _ in range(0, num_cycles):
+            self._update_kinematics()
             # set mover controls
             for idx_mover in range(0, self.num_movers):
                 mujoco_utils.set_actuator_ctrl(

@@ -235,6 +235,7 @@ class BasicMagBotSingleAgentEnv(BasicMagBotEnv, gym.Env, ABC):
 
         # integration and collision check
         for _ in range(0, self.num_cycles):
+            self._update_kinematics()
             self._before_mujoco_step_callback(action)
             # integration
             mujoco.mj_step(self.model, self.data, nstep=1)
