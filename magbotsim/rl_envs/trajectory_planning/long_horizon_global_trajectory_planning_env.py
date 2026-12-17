@@ -371,7 +371,6 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         )
         self.model = mujoco.MjModel.from_xml_string(model_xml_str)
         self.data = mujoco.MjData(self.model)
-        self.set_vel_xy = np.zeros((self.num_movers, 2), dtype=np.float64)
         mujoco.mj_forward(self.model, self.data)
 
         # update cached mujoco data
@@ -462,24 +461,23 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         return action
 
     def _before_mujoco_step_callback(self, action: np.ndarray) -> None:
-        """Limit the action for one cycle using commanded XY velocity and, in jerk mode, commanded acceleration.
+        """Limit the action for one cycle using measured XY velocity and, in jerk mode, commanded acceleration.
 
         :param action: a numpy array of shape (num_movers * 2,), which specifies the next action (jerk or acceleration)
         """
         if action.shape != (self.num_movers, 2):
             action = action.reshape((self.num_movers, 2))
 
+        xy_vel = self.get_mover_qvel(mover_names=self.mover_names, add_noise=True)[:, :2]
         if self.learn_jerk:
             acc = self.get_mover_set_acc()
             next_acc_tmp, next_jerk = self.ensure_max_dyn_val(current_values=acc, max_value=self.a_max_xy, next_derivs=action)
-            self.set_vel_xy, next_acc = self.ensure_max_dyn_val(
-                current_values=self.set_vel_xy, max_value=self.v_max_xy, next_derivs=next_acc_tmp
-            )
+            _, next_acc = self.ensure_max_dyn_val(current_values=xy_vel, max_value=self.v_max_xy, next_derivs=next_acc_tmp)
             if (next_acc_tmp != next_acc).any():
                 next_jerk = (next_acc - acc) / self.cycle_time
             ctrl = next_jerk
         else:
-            self.set_vel_xy, ctrl = self.ensure_max_dyn_val(current_values=self.set_vel_xy, max_value=self.v_max_xy, next_derivs=action)
+            _, ctrl = self.ensure_max_dyn_val(current_values=xy_vel, max_value=self.v_max_xy, next_derivs=action)
 
         self.data.ctrl[self.mover_actuator_x_ids] = ctrl[:, 0]
         self.data.ctrl[self.mover_actuator_y_ids] = ctrl[:, 1]

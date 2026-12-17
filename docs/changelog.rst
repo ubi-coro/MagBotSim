@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.6.0a3 (2026-12-17)
+Pre-Release v1.6.0a4 (2026-12-18)
 ---------------------------------
 
 General
@@ -18,6 +18,8 @@ Bug Fixes
 5. Fixed stale goal positions in observations after goal resampling.
 6. Aligned the table top with the bottom of the tiles and added supports beneath the optional profile frame
    to keep its top 65 mm above the tile surface across different tile thicknesses.
+7. Fixed incorrect dynamics limiting after physical contacts by using measured velocities and commanded accelerations for 
+   XY motion and C-axis rotation. Retained analytical C-axis braking.
 
 Release v1.5.0 (2026-12-15)
 ---------------------------

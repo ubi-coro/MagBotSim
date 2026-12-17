@@ -294,9 +294,6 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.a_max_xy = a_max_xy
         self.j_max_xy = j_max_xy
 
-        # commanded velocity
-        self.set_vel_xy = np.zeros((self.num_movers, 2), dtype=np.float64)
-        self.set_vel_c = np.zeros((self.num_movers, 1), dtype=np.float64)
         self._c_braking_direction = np.zeros(self.num_movers, dtype=np.int8)
 
         self.p_max_c = p_max_c
@@ -1152,8 +1149,6 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         # reset mover control vars
         self._last_raw_yaw = None
         self._accumulated_yaw = 0.0
-        self.set_vel_xy.fill(0.0)
-        self.set_vel_c.fill(0.0)
         self._c_braking_direction.fill(0)
 
         # reset corrective movement measurement
@@ -1244,11 +1239,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         distance *= scale
         return min(0.0, turning, distance), max(0.0, turning, distance), direction * first_acc * da
 
-    def _limit_c_jerk(self, yaw: np.ndarray, acc: np.ndarray, action: np.ndarray, jerk: np.ndarray) -> None:
-        """Limit jerk in place so the mover can still brake to rest within both angle limits."""
+    def _limit_c_jerk(self, yaw: np.ndarray, vel: np.ndarray, acc: np.ndarray, action: np.ndarray, jerk: np.ndarray) -> None:
+        """Limit jerk in place using measured yaw and angular velocity and commanded acceleration."""
         dt = self.cycle_time
         for i in range(self.num_movers):
-            v, a = float(self.set_vel_c[i, 0]), float(acc[i, 0])
+            v, a = float(vel[i, 0]), float(acc[i, 0])
             direction = self._c_braking_direction[i]
             # Complete the braking ramp unless the command points away from the limit.
             if not direction or direction * action[i, 0] < 0 or (abs(v) < 1e-12 and abs(a) < 1e-12):
@@ -1279,9 +1274,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             action = action.reshape(action_shape)
 
         xy_action = action[:, :2]
+        qvel = self.get_mover_qvel(mover_names=self.mover_names, add_noise=True)
+        xy_vel = qvel[:, :2]
         if self.learn_mover_c_rotation:
             c_action = action[:, 2:]
-            c_vel = self.set_vel_c
+            c_vel = qvel[:, -1:]
             if self.p_max_c is not None:
                 mover_yaw = self._get_accumulated_mover_yaw()
 
@@ -1291,11 +1288,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             # xy
             xy_acc = set_acc[:, :2]
             next_acc_xy_tmp, next_jerk_xy = self.ensure_max_dyn_val(current_values=xy_acc, max_value=self.a_max_xy, next_derivs=xy_action)
-            self.set_vel_xy, next_acc_xy = self.ensure_max_dyn_val(
-                current_values=self.set_vel_xy,
-                max_value=self.v_max_xy,
-                next_derivs=next_acc_xy_tmp,
-            )
+            _, next_acc_xy = self.ensure_max_dyn_val(current_values=xy_vel, max_value=self.v_max_xy, next_derivs=next_acc_xy_tmp)
             if (next_acc_xy_tmp != next_acc_xy).any():
                 next_jerk_xy = (next_acc_xy - xy_acc) / self.cycle_time
             xy_ctrl = next_jerk_xy.copy()
@@ -1312,16 +1305,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
                 next_jerk_c = np.clip((next_acc_c - c_acc) / self.cycle_time, -self.j_max_c, self.j_max_c)
                 if self.p_max_c is not None and self.j_max_c > 0 and self.a_max_c > 0:
-                    self._limit_c_jerk(mover_yaw, c_acc, c_action, next_jerk_c)
-
-                # Jerk clipping can prevent reaching next_vel_c in this cycle.
-                self.set_vel_c += (c_acc + next_jerk_c * self.cycle_time) * self.cycle_time
+                    self._limit_c_jerk(mover_yaw, c_vel, c_acc, c_action, next_jerk_c)
                 c_ctrl = np.squeeze(next_jerk_c)
         else:
             # xy
-            self.set_vel_xy, xy_ctrl = self.ensure_max_dyn_val(
-                current_values=self.set_vel_xy, max_value=self.v_max_xy, next_derivs=xy_action
-            )
+            _, xy_ctrl = self.ensure_max_dyn_val(current_values=xy_vel, max_value=self.v_max_xy, next_derivs=xy_action)
 
             # c
             if self.learn_mover_c_rotation:
@@ -1336,7 +1324,6 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                     next_vel_c = np.clip(next_vel_c, -v_safe_c, v_safe_c)
 
                 next_acc_c = np.clip((next_vel_c - c_vel) / dt, -a_max, a_max)
-                self.set_vel_c = c_vel + next_acc_c * dt
                 c_ctrl = np.squeeze(next_acc_c)
 
         self.data.ctrl[self.mover_actuator_x_ids] = xy_ctrl[:, 0]
