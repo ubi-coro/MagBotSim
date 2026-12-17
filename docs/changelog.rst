@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.6.0a1 (2026-12-17)
+Pre-Release v1.6.0a2 (2026-12-17)
 ---------------------------------
 
 General
@@ -13,6 +13,9 @@ Bug Fixes
    This also improves reproducibility when restoring simulation states.
 2. Fixed joint state access for hinge, slide, ball and free joints by consistently using ``get_joint_addrs_and_ndims()``. 
    Updated the Panda Box example and tutorials accordingly.
+3. Unified goal hold duration and success timing in global pushing environments using ``early_termination_steps``.
+4. Fixed energy tracking and jerk estimation in ``LongHorizonGlobalTrajectoryPlanningEnv``.
+5. Fixed stale goal positions in observations after goal resampling.
 
 Release v1.5.0 (2026-12-15)
 ---------------------------

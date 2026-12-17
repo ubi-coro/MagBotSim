@@ -61,6 +61,14 @@ Mover position and velocity measurements include the noise configured by ``std_n
 In jerk mode, ``get_mover_set_acc()`` reads the commanded XY accelerations from the
 MuJoCo actuator state without adding measurement noise.
 
+When a mover reaches its goal, the reward reflects the goal it just reached.
+The observation returned by the same step already contains the new target in ``desired_goal``.
+
+With ``enable_energy_tracking=True``, ``info['energy_efficiency']`` includes the current step.
+The tracker samples simulated XY velocities and accelerations without added noise once per step.
+It estimates jerk from the acceleration difference divided by the elapsed simulation time,
+including when a collision shortens the step.
+
 Action Space
 ------------
 

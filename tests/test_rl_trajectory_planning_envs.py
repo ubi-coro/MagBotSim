@@ -8,6 +8,49 @@ import pytest
 from magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_env import LongHorizonGlobalTrajectoryPlanningEnv
 
 
+@pytest.mark.parametrize('learn_jerk', [False, True])
+def test_energy_tracking_uses_elapsed_step_time(learn_jerk):
+    env = LongHorizonGlobalTrajectoryPlanningEnv(
+        layout_tiles=np.ones((4, 3)),
+        num_movers=2,
+        show_2D_plot=False,
+        render_mode=None,
+        num_cycles=4,
+        learn_jerk=learn_jerk,
+        enable_energy_tracking=True,
+    )
+    try:
+        env.reset(seed=42)
+        tracker = env.energy_tracker
+        assert tracker.step_count == 0
+        for step, action in enumerate([np.ones(4), -np.ones(4)], start=1):
+            _, _, _, _, info = env.step(action)
+            assert tracker.step_count == step
+            assert tracker.dt == pytest.approx(env.num_cycles * env.cycle_time)
+            np.testing.assert_array_equal(tracker.last_velocities, env.get_mover_qvel(env.mover_names)[:, :2])
+            np.testing.assert_array_equal(tracker.last_accelerations, env.get_mover_qacc(env.mover_names)[:, :2])
+            assert info['energy_efficiency']['cumulative_energy_metric'] == tracker.cumulative_energy_metric > 0
+    finally:
+        env.close()
+
+
+def test_resampled_goals_in_next_observation():
+    env = LongHorizonGlobalTrajectoryPlanningEnv(layout_tiles=np.ones((4, 3)), num_movers=2, show_2D_plot=False, render_mode=None)
+    try:
+        obs, _ = env.reset(seed=42)
+        env.goals[0] = obs['achieved_goal'][:2]
+        env.goals[1] = [0.8, 0.6]
+        previous = env.goals.copy()
+        obs, reward, _, _, _ = env.step(np.zeros(4))
+        assert reward == env.reward_success
+        assert not np.array_equal(env.goals[0], previous[0])
+        np.testing.assert_array_equal(env.goals[1], previous[1])
+        np.testing.assert_array_equal(obs['desired_goal'], env.goals.flatten())
+        assert not np.shares_memory(obs['desired_goal'], env.goals)
+    finally:
+        env.close()
+
+
 @pytest.mark.parametrize(
     'num_movers, mover_mass, jerk, num_cycles, test_x, test_y',
     [

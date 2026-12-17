@@ -190,6 +190,12 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.learn_jerk = learn_jerk
         self.learn_pose = learn_pose
         self.learn_mover_c_rotation = learn_mover_c_rotation
+        if early_termination_steps is not None and (
+            isinstance(early_termination_steps, (bool, np.bool_))
+            or not isinstance(early_termination_steps, (int, np.integer))
+            or early_termination_steps <= 0
+        ):
+            raise ValueError('early_termination_steps must be a positive integer or None.')
         self.early_termination_steps = early_termination_steps
         self.precision_bonus = precision_bonus
         self.precision_ramp_start = precision_ramp_start
@@ -383,9 +389,8 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         )
 
         # throughput
-        self.time_to_success_s = -1
+        self.time_to_success_s = -1.0
         self.num_elapsed_cycles = 0
-        self.success_counter = 0
 
     def _cache_system_boundary(self) -> None:
         """Cache the union of tiles, including holes, using shared grid edges to avoid numerical cracks."""
@@ -1155,9 +1160,8 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.cm_measurement.reset()
 
         # reset throughput measurement
-        self.time_to_success_s = -1
+        self.time_to_success_s = -1.0
         self.num_elapsed_cycles = 0
-        self.success_counter = 0
 
     def _step_callback(self, action) -> np.ndarray:
         """Ensures the maximum dynamics of the actions (accelerations or jerks).
@@ -1358,39 +1362,15 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                 quat_d=quat_d,
             )
 
-    def _after_mujoco_step_callback(self):
-        """Check whether corrective movements (overshoot or distance corrections) occurred and increase the corresponding counter if
-        necessary.
-        """
-        current_object_pose = self.data.qpos[self.object_joint_qpos_adr : self.object_joint_qpos_adr + self.object_joint_qpos_ndim]
-        current_object_pose = self.data.qpos[self.object_joint_qpos_adr : self.object_joint_qpos_adr + self.object_joint_qpos_ndim]
-        object_achieved_goal = current_object_pose[:2]
+    def _after_mujoco_step_callback(self) -> None:
+        """Track elapsed cycles and corrective movements at the simulation rate."""
+        self.num_elapsed_cycles += 1
+        object_achieved_goal = self.data.qpos[self.object_joint_qpos_adr : self.object_joint_qpos_adr + 2]
         object_desired_goal = self.object_xy_goal_pos.copy()
 
         # corrective movements
         self.cm_measurement.update_distance_corrections(current_object_pose=object_achieved_goal, object_target_pose=object_desired_goal)
         self.cm_measurement.update_overshoot_corrections(current_object_pose=object_achieved_goal, object_target_pose=object_desired_goal)
-
-        # throughput
-        if self.success_counter < 150:
-            self.num_elapsed_cycles += 1
-            object_geoms = None
-            if self.learn_pose:
-                object_geoms = self._geoms(name='object')[np.newaxis]
-                w, x, y, z = current_object_pose[3:]
-                object_yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-                object_achieved_goal = np.append(object_achieved_goal, [np.sin(object_yaw), np.cos(object_yaw)])
-                object_desired_goal = np.append(object_desired_goal, [np.sin(self.object_goal_yaw), np.cos(self.object_goal_yaw)])
-            goal_reached, _ = self._is_goal_reached(object_achieved_goal[np.newaxis], object_desired_goal[np.newaxis], object_geoms)
-            if isinstance(goal_reached, np.ndarray):
-                assert goal_reached.shape == (1,)
-                goal_reached = goal_reached[0]
-            if goal_reached:
-                if self.success_counter == 0:
-                    self.time_to_success_s = self.num_elapsed_cycles * (1 / 1000)  # in s
-                self.success_counter += 1
-            else:
-                self.success_counter = 0
 
     def compute_terminated(
         self, achieved_goal: np.ndarray, desired_goal: np.ndarray, info: dict[str, Any] | None = None
@@ -1922,8 +1902,13 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         if isinstance(goal_reached, np.ndarray):
             assert goal_reached.shape == (1,)
             goal_reached = goal_reached[0]
-        self.steps_at_goal = self.steps_at_goal + 1 if goal_reached else 0
-        is_success = bool(goal_reached) and not bool(mover_collision) and not bool(wall_collision)
+        # Reset also calls _get_info, but only completed environment steps count towards the hold.
+        at_goal = self.num_elapsed_cycles > 0 and goal_reached and not (mover_collision or wall_collision)
+        self.steps_at_goal = self.steps_at_goal + 1 if at_goal else 0
+        is_success = bool(self.steps_at_goal >= (self.early_termination_steps or 1))
+        # Without early termination the episode continues after the first success.
+        if self.early_termination_steps is not None or self.time_to_success_s < 0:
+            self.time_to_success_s = self.num_elapsed_cycles * self.cycle_time if is_success else -1.0
         info_dict.update(
             {
                 'is_success': is_success,
