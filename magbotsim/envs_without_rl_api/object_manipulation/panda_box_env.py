@@ -12,7 +12,7 @@ from magbotsim.utils import mujoco_utils
 class PandaBoxExampleEnv(BasicMagBotEnv):
     """Simple example environment with 4 movers, a Franka Emika Panda robot, and a box.
 
-    :param initial_panda_qpos_dict: _description_, defaults to None
+    :param initial_panda_qpos_dict: initial positions by Panda joint name. If None, use the example pose.
     :param use_profile_frame: whether to add the collision-enabled profile frame, defaults to False
     """
 
@@ -282,3 +282,27 @@ class PandaBoxExampleEnv(BasicMagBotEnv):
         self.render()
 
         return mover_collision or wall_collision
+
+
+if __name__ == '__main__':
+    env = PandaBoxExampleEnv()
+    try:
+        # Check the initial Panda joint positions.
+        for name, expected in env.initial_panda_qpos_dict.items():
+            actual = mujoco_utils.get_joint_qpos(env.model, env.data, name)
+            np.testing.assert_allclose(actual, [expected])
+
+        # Accelerate all movers along the x-axis until a collision is detected.
+        mover_x_ctrls = np.full(env.num_movers, 0.5)
+        panda_ctrls = np.zeros(len(env.panda_actuator_names))
+        while env.window_viewer_is_running():
+            collision = env.apply_controls(
+                mover_x_ctrls=mover_x_ctrls, panda_ctrls=panda_ctrls, num_cycles=10, render_every_cycle=True
+            )
+            if collision:
+                print(f'Collision detected at t = {env.data.time:.3f} s')
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        env.close()

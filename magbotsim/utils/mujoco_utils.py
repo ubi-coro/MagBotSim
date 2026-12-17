@@ -28,23 +28,8 @@ def get_joint_qacc(model: MjModel, data: MjData, name: str) -> np.ndarray:
     :param name: the name of the joint
     :return: the qacc of the joint
     """
-    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
-    assert joint_id != -1, 'Joint name not found in MuJoCo model.'
-    joint_type = model.jnt_type[joint_id]
-    joint_addr = model.jnt_dofadr[joint_id]
-
-    if joint_type == mujoco.mjtJoint.mjJNT_FREE:
-        ndim = 6
-    elif joint_type == mujoco.mjtJoint.mjJNT_BALL:
-        ndim = 4
-    else:
-        assert joint_type in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE)
-        ndim = 1
-
-    start_idx = joint_addr
-    end_idx = joint_addr + ndim
-
-    return data.qacc[start_idx:end_idx].copy()
+    _, dof_addr, _, ndim = get_joint_addrs_and_ndims(model, name)
+    return data.qacc[dof_addr : dof_addr + ndim].copy()
 
 
 def get_mujoco_type_names(model: MjModel, obj_type: str, name_pattern: str = '') -> list[str]:
@@ -113,25 +98,11 @@ def set_joint_qpos(model: MjModel, data: MjData, name: str, value: float | np.nd
     :param name: the name of the joint
     :param value: the new qpos
     """
-    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
-    assert joint_id != -1, 'Joint name not found in MuJoCo model.'
-    joint_type = model.jnt_type[joint_id]
-    joint_addr = model.jnt_qposadr[joint_id]
-
-    if joint_type == mujoco.mjtJoint.mjJNT_FREE:
-        ndim = 7
-    elif joint_type == mujoco.mjtJoint.mjJNT_BALL:
-        ndim = 4
-    else:
-        assert joint_type in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE)
-        ndim = 1
-
-    start_idx = joint_addr
-    end_idx = joint_addr + ndim
-    value = np.array(value)
+    qpos_addr, _, ndim, _ = get_joint_addrs_and_ndims(model, name)
+    value = np.asarray(value)
     if ndim > 1:
-        assert value.shape == (end_idx - start_idx), f'Value has incorrect shape {name}: {value}'
-    data.qpos[start_idx:end_idx] = value
+        assert value.shape == (ndim,), f'Value has incorrect shape {name}: {value}'
+    data.qpos[qpos_addr : qpos_addr + ndim] = value
 
 
 def get_joint_qpos(model: MjModel, data: MjData, name: str) -> np.ndarray:
@@ -142,23 +113,8 @@ def get_joint_qpos(model: MjModel, data: MjData, name: str) -> np.ndarray:
     :param name: the name of the joint
     :return: the qpos of the joint
     """
-    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
-    assert joint_id != -1, 'Joint name not found in MuJoCo model.'
-    joint_type = model.jnt_type[joint_id]
-    joint_addr = model.jnt_qposadr[joint_id]
-
-    if joint_type == mujoco.mjtJoint.mjJNT_FREE:
-        ndim = 7
-    elif joint_type == mujoco.mjtJoint.mjJNT_BALL:
-        ndim = 4
-    else:
-        assert joint_type in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE)
-        ndim = 1
-
-    start_idx = joint_addr
-    end_idx = joint_addr + ndim
-
-    return data.qpos[start_idx:end_idx].copy()
+    qpos_addr, _, ndim, _ = get_joint_addrs_and_ndims(model, name)
+    return data.qpos[qpos_addr : qpos_addr + ndim].copy()
 
 
 def set_joint_qvel(model: MjModel, data: MjData, name: str, value: float | np.ndarray) -> None:
@@ -169,25 +125,11 @@ def set_joint_qvel(model: MjModel, data: MjData, name: str, value: float | np.nd
     :param name: the name of the joint
     :param value: the new qvel
     """
-    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
-    assert joint_id != -1, 'Joint name not found in MuJoCo model.'
-    joint_type = model.jnt_type[joint_id]
-    joint_addr = model.jnt_dofadr[joint_id]
-
-    if joint_type == mujoco.mjtJoint.mjJNT_FREE:
-        ndim = 6
-    elif joint_type == mujoco.mjtJoint.mjJNT_BALL:
-        ndim = 3
-    else:
-        assert joint_type in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE)
-        ndim = 1
-
-    start_idx = joint_addr
-    end_idx = joint_addr + ndim
-    value = np.array(value)
+    _, dof_addr, _, ndim = get_joint_addrs_and_ndims(model, name)
+    value = np.asarray(value)
     if ndim > 1:
-        assert value.shape == (end_idx - start_idx), f'Value has incorrect shape {name}: {value}'
-    data.qvel[start_idx:end_idx] = value
+        assert value.shape == (ndim,), f'Value has incorrect shape {name}: {value}'
+    data.qvel[dof_addr : dof_addr + ndim] = value
 
 
 def get_joint_qvel(model: MjModel, data: MjData, name: str) -> np.ndarray:
@@ -198,23 +140,8 @@ def get_joint_qvel(model: MjModel, data: MjData, name: str) -> np.ndarray:
     :param name: the name of the joint
     :return: the qvel of the joint
     """
-    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
-    assert joint_id != -1, 'Joint name not found in MuJoCo model.'
-    joint_type = model.jnt_type[joint_id]
-    joint_addr = model.jnt_dofadr[joint_id]
-
-    if joint_type == mujoco.mjtJoint.mjJNT_FREE:
-        ndim = 6
-    elif joint_type == mujoco.mjtJoint.mjJNT_BALL:
-        ndim = 4
-    else:
-        assert joint_type in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE)
-        ndim = 1
-
-    start_idx = joint_addr
-    end_idx = joint_addr + ndim
-
-    return data.qvel[start_idx:end_idx].copy()
+    _, dof_addr, _, ndim = get_joint_addrs_and_ndims(model, name)
+    return data.qvel[dof_addr : dof_addr + ndim].copy()
 
 
 def extract_mj_names(model: MjModel, obj_type: mjtObj) -> tuple[tuple[str, ...] | tuple[()], dict[str, int], dict[int, str]]:

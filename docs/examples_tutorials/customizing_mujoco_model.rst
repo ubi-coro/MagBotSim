@@ -377,7 +377,7 @@ method to your ``PandaBoxExampleEnv``:
             mujoco_utils.set_joint_qpos(self.model, self.data, name, value)
         mujoco.mj_forward(self.model, self.data)
 
-Additionally, add the following code at the end of ``PandaBoxExampleEnv.init()`` (the joint names are hard-coded here to keep things simple):
+Add the following code at the end of ``PandaBoxExampleEnv.__init__()``.
 
 .. code-block:: python
 
@@ -397,6 +397,16 @@ Additionally, add the following code at the end of ``PandaBoxExampleEnv.init()``
     else:
         self.initial_panda_qpos_dict = initial_panda_qpos_dict
     self.reset_panda_qpos(panda_qpos_dict=self.initial_panda_qpos_dict)
+
+You can check the initial joint positions immediately after creating ``env``.
+Both ``set_joint_qpos()`` and ``get_joint_qpos()`` use ``get_joint_addrs_and_ndims()`` internally.
+For each Panda hinge or slide joint, the getter returns a one-element array.
+
+.. code-block:: python
+
+    for name, expected in env.initial_panda_qpos_dict.items():
+        actual = mujoco_utils.get_joint_qpos(env.model, env.data, name)
+        np.testing.assert_allclose(actual, [expected])
 
 If you again render the ``PandaBoxExampleEnv``, you should now see this:
 
