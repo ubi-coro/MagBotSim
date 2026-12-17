@@ -213,6 +213,7 @@ To control the MagBots in simulation and perform collision checking, add the fol
         assert platform_setposes.shape == (self.num_magbots, 6)
 
         for _ in range(0, num_cycles):
+            self._update_kinematics()
             # calculate controls
             # platform set pose to mover set pose
             mover_poses_by_platform = self.magbots.platformSetPose2MoverSetPose(

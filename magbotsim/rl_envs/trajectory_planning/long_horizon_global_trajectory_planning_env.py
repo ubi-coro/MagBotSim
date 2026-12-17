@@ -260,8 +260,9 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         if self.enable_energy_tracking:
             self.energy_tracker = EnergyEfficiencyMeasurement(
                 num_movers=self.num_movers,
-                dt=self.cycle_time,
+                dt=self.num_cycles * self.cycle_time,
             )
+            self._last_energy_time = 0.0
 
     def _compute_default_cam_config(
         self,
@@ -389,6 +390,7 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         """
         if self.enable_energy_tracking:
             self.energy_tracker.reset()
+            self._last_energy_time = 0.0
 
         options = options or {}
 
@@ -577,17 +579,6 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         :param observation: the current observation dictionary containing 'achieved_goal'
             and 'desired_goal' arrays
         """
-        if self.enable_energy_tracking:
-            # Get current velocities and accelerations for all movers
-            velocities = np.array(
-                [self.get_mover_qvel(mover_name=mover_name, add_noise=False)[:2].flatten() for mover_name in self.mover_names]
-            )
-            accelerations = np.array(
-                [self.get_mover_qacc(mover_name=mover_name, add_noise=False)[:2].flatten() for mover_name in self.mover_names]
-            )
-
-            self.energy_tracker.update(velocities, accelerations)
-
         self.num_steps += 1
 
         achieved_goal = observation['achieved_goal']
@@ -602,6 +593,8 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
             self.collected_goals += goal_reached.squeeze()
             self.last_goal_reached = self.num_steps
             self._sample_goals(np.where(goal_reached.squeeze(axis=0))[0], self.goals.copy())
+            # The reward uses the previous goals. The next action needs the new ones.
+            observation['desired_goal'] = self.goals.flatten()
 
     def _render_callback(self) -> None:
         """Update the Matplotlib2DViewer if ``show_2D_plot=True``."""
@@ -788,6 +781,14 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         }
 
         if self.enable_energy_tracking:
+            # A collision can end the step before all num_cycles have elapsed.
+            if self.data.time > self._last_energy_time:
+                self.energy_tracker.dt = self.data.time - self._last_energy_time
+                self._last_energy_time = self.data.time
+                velocities = self.get_mover_qvel(self.mover_names)[:, :2]
+                accelerations = self.get_mover_qacc(self.mover_names)[:, :2]
+                self.energy_tracker.update(velocities, accelerations)
+
             info['energy_efficiency'] = {
                 'cumulative_energy_metric': self.energy_tracker.cumulative_energy_metric,
                 'average_energy_metric': self.energy_tracker.average_energy_metric,

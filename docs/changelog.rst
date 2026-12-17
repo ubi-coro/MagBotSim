@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.5.1a1 (2026-12-16)
+Pre-Release v1.6.0a4 (2026-12-17)
 ---------------------------------
 
 General
@@ -9,6 +9,18 @@ General
 1. Added ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``): the
    planning environment on the B0 layout with a relative observation, one block of values per mover seen from that mover
    (for a shared actor). See :ref:`lh_global_trajectory_planning_env`.
+
+Bug Fixes
+^^^^^^^^^
+1. Fixed inconsistent pose and velocity feedback in mover impedance control by updating MuJoCo kinematics before each control cycle. 
+   This also improves reproducibility when restoring simulation states.
+2. Fixed joint state access for hinge, slide, ball and free joints by consistently using ``get_joint_addrs_and_ndims()``. 
+   Updated the Panda Box example and tutorials accordingly.
+3. Unified goal hold duration and success timing in global pushing environments using ``early_termination_steps``.
+4. Fixed energy tracking and jerk estimation in ``LongHorizonGlobalTrajectoryPlanningEnv``.
+5. Fixed stale goal positions in observations after goal resampling.
+6. Aligned the table top with the bottom of the tiles and added supports beneath the optional profile frame
+   to keep its top 65 mm above the tile surface across different tile thicknesses.
 
 Release v1.5.0 (2026-12-15)
 ---------------------------

@@ -178,6 +178,14 @@ Episodes terminate under the following conditions:
 2. **Time limit**: Episodes are truncated after reaching the maximum number of steps (typically managed by Gymnasium's TimeLimit wrapper)
 3. **Collision**: Episodes terminate immediately when a collision occurs.
 
+``info['steps_at_goal']`` counts consecutive collision-free steps that meet the goal criterion.
+The count starts at zero on reset. With a positive ``early_termination_steps``, ``info['is_success']``
+becomes true when the count reaches that threshold. With ``None``, each collision-free step at
+the goal counts as a success and the episode continues. Rewards still use the current step's goal criterion.
+
+``info['time_to_success_s']`` is -1 until the first success. It then reports the elapsed simulation
+time in seconds, including the required hold time.
+
 .. note::
     The term 'episode steps' refers to the number of calls to ``env.step()``. Each step consists of ``num_cycles`` MuJoCo
     simulation steps.

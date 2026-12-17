@@ -18,12 +18,14 @@ gainprm
 geom
 geomgroup
 geoms
+getter
 getters
 Halbach
 handover
 idx
 initialise
 kwargs
+Jacobian
 lh
 macOS
 magbots
@@ -63,6 +65,7 @@ reconfigurability
 reconfigurable
 renderer
 renderers
+reproducibility
 resampled
 resampling
 Rexroth

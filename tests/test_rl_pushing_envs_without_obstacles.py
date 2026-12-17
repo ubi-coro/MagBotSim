@@ -9,6 +9,38 @@ import pytest
 from magbotsim.rl_envs.object_manipulation.pushing.state_based_global_pushing_env import StateBasedGlobalPushingEnv
 
 
+@pytest.mark.parametrize('learn_pose', [False, True])
+def test_success_requires_consecutive_steps(learn_pose):
+    env = StateBasedGlobalPushingEnv(render_mode=None, num_cycles=3, learn_pose=learn_pose, early_termination_steps=2)
+    try:
+        _, info = env.reset(seed=42)
+        assert info['steps_at_goal'] == 0 and info['time_to_success_s'] == -1
+        goal = env.object_xy_goal_pos
+        env.object_goal_yaw = env.object_start_yaw
+        for at_goal, count in [(True, 1), (False, 0), (True, 1), (True, 2)]:
+            env.object_xy_goal_pos = env.object_xy_start_pos if at_goal else goal
+            _, _, terminated, _, info = env.step(np.zeros(env.action_space.shape))
+            assert info['steps_at_goal'] == count
+            assert info['is_success'] == terminated == (count == 2)
+            assert info['time_to_success_s'] == pytest.approx(env.data.time if terminated else -1)
+        assert env.num_elapsed_cycles == 12
+    finally:
+        env.close()
+
+
+def test_first_success_without_early_termination():
+    env = StateBasedGlobalPushingEnv(render_mode=None, num_cycles=2, max_position_err=2.0)
+    try:
+        _, info = env.reset(seed=42)
+        assert not info['is_success']
+        for _ in range(2):
+            _, _, terminated, _, info = env.step(np.zeros(env.action_space.shape))
+            assert info['is_success'] and not terminated
+            assert info['time_to_success_s'] == pytest.approx(2 * env.cycle_time)
+    finally:
+        env.close()
+
+
 def test_configurable_precision_ramp():
     """Check a custom bonus onset, linear ramp and success bonus using actual square overlap."""
     env = StateBasedGlobalPushingEnv(render_mode=None, learn_pose=True, precision_bonus=0.4, precision_ramp_start=0.5)
@@ -358,6 +390,27 @@ def test_reload_updates_boundary_geometry_without_duplicate_reset_builds(monkeyp
         _, info = env.reset(seed=7, options=options)
         assert builds == 9
         assert info['object_goal_boundary_distance'] == pytest.approx(0.24)
+    finally:
+        env.close()
+
+
+def test_impedance_control_uses_current_kinematics():
+    """Each control cycle should match a step with explicitly refreshed kinematics."""
+    env = StateBasedGlobalPushingEnv(num_movers=2, render_mode=None, num_cycles=1, learn_mover_c_rotation=True)
+    try:
+        action = np.full(env.action_space.shape, 0.5, dtype=np.float32)
+        states = []
+        for refresh in (False, True):
+            env.reset(seed=42)
+            for _ in range(5):
+                if refresh:
+                    mujoco.mj_forward(env.model, env.data)
+                env.step(action)
+            spec = mujoco.mjtState.mjSTATE_INTEGRATION
+            state = np.empty(mujoco.mj_stateSize(env.model, spec))
+            mujoco.mj_getState(env.model, env.data, state, spec)
+            states.append(state)
+        np.testing.assert_array_equal(*states)
     finally:
         env.close()
 
