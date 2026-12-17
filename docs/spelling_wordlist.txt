@@ -18,11 +18,13 @@ gainprm
 geom
 geomgroup
 geoms
+getter
 getters
 Halbach
 handover
 idx
 initialise
+Jacobian
 lh
 macOS
 magbots

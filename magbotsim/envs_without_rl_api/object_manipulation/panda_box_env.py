@@ -296,9 +296,7 @@ if __name__ == '__main__':
         mover_x_ctrls = np.full(env.num_movers, 0.5)
         panda_ctrls = np.zeros(len(env.panda_actuator_names))
         while env.window_viewer_is_running():
-            collision = env.apply_controls(
-                mover_x_ctrls=mover_x_ctrls, panda_ctrls=panda_ctrls, num_cycles=10, render_every_cycle=True
-            )
+            collision = env.apply_controls(mover_x_ctrls=mover_x_ctrls, panda_ctrls=panda_ctrls, num_cycles=10, render_every_cycle=True)
             if collision:
                 print(f'Collision detected at t = {env.data.time:.3f} s')
                 break
