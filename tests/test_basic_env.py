@@ -2705,10 +2705,14 @@ def test_profile_frame_geometry(layout, num_sections, tile_xy):
         np.testing.assert_allclose(np.max(np.diff(covers[:, :, :2], axis=1), axis=2).ravel(), 0.05, atol=1e-7)
         for lower, upper in profiles:
             assert np.any(np.isclose((upper - lower)[:2], 0.05, atol=1e-7))
-        for profile, cover in zip(profiles, covers, strict=True):
+        for idx, (profile, cover) in enumerate(zip(profiles, covers, strict=True)):
             profile_box = box(*profile[0, :2], *profile[1, :2])
             cover_box = box(*cover[0, :2], *cover[1, :2])
             assert profile_box.distance(cover_box) < 1e-7
+            support = env.model.geom(f'table_support_{idx}')
+            center = env.data.geom_xpos[support.id, :2]
+            np.testing.assert_allclose(center - support.size[:2], np.minimum(profile[0, :2], cover[0, :2]), atol=1e-7)
+            np.testing.assert_allclose(center + support.size[:2], np.maximum(profile[1, :2], cover[1, :2]), atol=1e-7)
 
         tiles = unary_union(
             [box(i * tile_xy[0], j * tile_xy[1], (i + 1) * tile_xy[0], (j + 1) * tile_xy[1]) for i, j in np.argwhere(layout)]
@@ -2723,6 +2727,42 @@ def test_profile_frame_geometry(layout, num_sections, tile_xy):
         frame_body = env.model.body('profile_frame')
         assert frame_body.jntnum[0] == 0
         assert frame_body.parentid[0] == 0
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('tile_width, tile_thickness', [(0.24, 0.0352), (0.32, 0.0488), (0.24, 0.035)])
+@pytest.mark.parametrize('use_profile_frame', [False, True])
+def test_table_and_profile_supports(tile_width, tile_thickness, use_profile_frame):
+    """The table spans the ground-to-tile distance and supports fill any gap below the frame."""
+    env = BasicMagBotEnv(
+        np.ones((1, 1)),
+        1,
+        tile_params={'size': np.array([tile_width, tile_width, tile_thickness]) / 2},
+        table_height=0.2,
+        render_mode=None,
+        use_profile_frame=use_profile_frame,
+    )
+    try:
+
+        def z_bounds(name):
+            geom = env.model.geom(name)
+            center = env.data.geom_xpos[geom.id, 2]
+            return center - geom.size[2], center + geom.size[2]
+
+        tile_bottom, tile_top = z_bounds('tile_0_0')
+        table_bottom, table_top = z_bounds('table')
+        assert tile_top == pytest.approx(0)
+        assert table_top == pytest.approx(tile_bottom)
+        assert table_bottom == pytest.approx(env.data.geom_xpos[env.model.geom('ground_plane').id, 2])
+        names = (env.model.geom(i).name for i in range(env.model.ngeom))
+        supports = [name for name in names if name.startswith('table_support_')]
+        if use_profile_frame and tile_thickness > 0.035:
+            assert len(supports) == 4
+            for name in supports:
+                np.testing.assert_allclose(z_bounds(name), [table_top, -0.035], atol=1e-10)
+        else:
+            assert not supports
     finally:
         env.close()
 

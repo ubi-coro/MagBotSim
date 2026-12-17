@@ -162,7 +162,8 @@ class BasicMagBotEnv:
         MuJoCo WindowViewer with custom overlays is used.
     :param use_profile_frame: whether to surround all exposed tile edges, including holes, with a static, collision-enabled
         profile frame, defaults to False. Profiles stay outside the tile footprints and have a fixed width of 0.05 m and height
-        of 0.10 m. Their top is 0.065 m above the tile surface (world z=0), with the bottom at z=-0.035 m. Rectangular tiles are supported.
+        of 0.10 m. Their top is 0.065 m above the tile surface (world z=0), with the bottom at z=-0.035 m.
+        Static supports fill any gap between the table and the profiles and covers. Rectangular tiles are supported.
         Raises ValueError if a section is too short or the frame would overlap tiles or other frame sections.
     :param rotation_points: a numpy array of shape (num_points,2) containing the (x,y) positions at which a full 360° rotation of a
         mover is possible, or None; defaults to None. These points are used by ``check_mover_rotation()`` and ``full_rotation_possible()``
@@ -1352,6 +1353,8 @@ class BasicMagBotEnv:
         """
         width, height, cover_thickness = 0.05, 0.10, 0.001
         profile_top = 0.065
+        profile_bottom = profile_top - height
+        support_height = profile_bottom + 2 * self.tile_size[2]
         edges = []
         outgoing = {}
         padded = np.pad(self.layout_tiles, 1)
@@ -1423,10 +1426,19 @@ class BasicMagBotEnv:
             cover_start = profile_end - outward * width / 2
             geoms.append(
                 f'\t\t\t<geom name="profile_frame_cover_{section_idx}" type="mesh" mesh="profile_frame_cover_mesh" '
-                f'pos="{cover_start[0]} {cover_start[1]} {profile_top - height}" '
+                f'pos="{cover_start[0]} {cover_start[1]} {profile_bottom}" '
                 f'xyaxes="{outward[0]} {outward[1]} 0 {direction[0]} {direction[1]} 0" '
                 'material="black" contype="1" conaffinity="1"/>'
             )
+            # Support the full section, including the end cover, without moving the profile.
+            if support_height > 0:
+                center = (start + end) / 2
+                half_size = (np.abs(end - start) + width * np.abs(outward)) / 2
+                geoms.append(
+                    f'\t\t\t<geom name="table_support_{section_idx}" type="box" '
+                    f'pos="{center[0]} {center[1]} {profile_bottom - support_height / 2}" '
+                    f'size="{half_size[0]} {half_size[1]} {support_height / 2}" material="gray"/>'
+                )
             for a, b in ((start, profile_end), (profile_end, end)):
                 bounds.append((np.minimum(a, b) - np.abs(outward) * width / 2, np.maximum(a, b) + np.abs(outward) * width / 2))
 
@@ -1672,15 +1684,16 @@ class BasicMagBotEnv:
         # worldbody
         x_pos_table = (np.max(self.x_pos_tiles) + self.tile_size[0]) / 2
         y_pos_table = (np.max(self.y_pos_tiles) + self.tile_size[1]) / 2
+        table_top = -2 * self.tile_size[2]
 
         xml_lines.extend(
             [
                 '\n\t<worldbody>',
                 '\t\t<light directional="true" ambient="0.2 0.2 0.2" diffuse="0.8 0.8 0.8" specular="0.3 0.3 0.3" castshadow="false" '
                 'pos="0 0 4" dir="0 0 -1" name="light0"/>',
-                f'\t\t<geom name="ground_plane" pos="{x_pos_table} {y_pos_table} {-self.tile_size[2] * 2 - self.table_height}" '
+                f'\t\t<geom name="ground_plane" pos="{x_pos_table} {y_pos_table} {table_top - self.table_height}" '
                 'type="plane" size="10 10 10" material="floor_mat"/>',
-                f'\t\t<geom name="table" pos="{x_pos_table} {y_pos_table} {-self.tile_size[2] - self.table_height / 2}" '
+                f'\t\t<geom name="table" pos="{x_pos_table} {y_pos_table} {table_top - self.table_height / 2}" '
                 f'size="{(self.num_tiles_x * (self.tile_size[0] * 2) + 0.1) / 2} '
                 f'{(self.num_tiles_y * (self.tile_size[1] * 2) + 0.1) / 2} {self.table_height / 2}" '
                 'type="box" material="gray" mass="20"/>',

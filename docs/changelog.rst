@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.6.0a2 (2026-12-17)
+Pre-Release v1.6.0a3 (2026-12-17)
 ---------------------------------
 
 General
@@ -16,6 +16,8 @@ Bug Fixes
 3. Unified goal hold duration and success timing in global pushing environments using ``early_termination_steps``.
 4. Fixed energy tracking and jerk estimation in ``LongHorizonGlobalTrajectoryPlanningEnv``.
 5. Fixed stale goal positions in observations after goal resampling.
+6. Aligned the table top with the bottom of the tiles and added supports beneath the optional profile frame
+   to keep its top 65 mm above the tile surface across different tile thicknesses.
 
 Release v1.5.0 (2026-12-15)
 ---------------------------
