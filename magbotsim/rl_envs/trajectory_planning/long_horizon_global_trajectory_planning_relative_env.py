@@ -101,7 +101,7 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
     Defaults (all others as in ``LongHorizonGlobalTrajectoryPlanningEnv``): 4 movers with a side length of 0.113 m and a mass
     of 0.63 kg, collision boxes of half-size 0.09 m (as benchmark B0), no reward per step (the default of -1 per step makes a
     collision (-20) better than a mover that waits longer than 20 steps), and no goal timeout. The collision shape must be a
-    box of the same size for all movers.
+    box of the same size for all movers. Both ``v_max_xy`` and ``a_max_xy`` must be finite and positive.
 
     :param num_movers: the number of movers, defaults to 4
     :param kwargs: further parameters of ``LongHorizonGlobalTrajectoryPlanningEnv`` (not ``layout_tiles``, ``num_movers`` or
@@ -120,6 +120,9 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
     ) -> None:
         if kwargs.get('learn_jerk', False):
             raise ValueError('The relative observation requires learn_jerk=False.')
+        for name in ('v_max_xy', 'a_max_xy'):
+            if name in kwargs and (not np.isfinite(kwargs[name]) or kwargs[name] <= 0):
+                raise ValueError(f'{name} must be finite and positive for the relative observation, got {kwargs[name]}.')
         if mover_params is None:
             mover_params = {'size': np.array([0.113, 0.113, 0.012]) / 2, 'mass': 0.63}
         if collision_params is None:

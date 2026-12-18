@@ -34,6 +34,36 @@ def test_energy_tracking_uses_elapsed_step_time(learn_jerk):
         env.close()
 
 
+def test_reset_restarts_blocked_mover_placement():
+    # With seed 36 the first two boxes leave no valid position for the third mover.
+    with LongHorizonGlobalTrajectoryPlanningEnv(
+        layout_tiles=np.ones((4, 3)),
+        num_movers=4,
+        show_2D_plot=False,
+        render_mode=None,
+        std_noise=0.0,
+        collision_params={'shape': 'box', 'size': np.array([0.14, 0.14])},
+    ) as env:
+        obs, info = env.reset(seed=36)
+        assert not info['mover_collision'] and not info['wall_collision']
+        repeated, _ = env.reset(seed=36)
+        np.testing.assert_array_equal(repeated['achieved_goal'], obs['achieved_goal'])
+        np.testing.assert_array_equal(repeated['desired_goal'], obs['desired_goal'])
+
+
+def test_reset_rejects_impossible_mover_placement():
+    # Two boxes of width 0.26 m cannot fit side by side on a 0.48 m x 0.24 m table.
+    with LongHorizonGlobalTrajectoryPlanningEnv(
+        layout_tiles=np.ones((2, 1)),
+        num_movers=2,
+        show_2D_plot=False,
+        render_mode=None,
+        collision_params={'shape': 'box', 'size': np.array([0.13, 0.09])},
+    ) as env:
+        with pytest.raises(ValueError, match='No collision-free start positions'):
+            env.reset(seed=0)
+
+
 def test_resampled_goals_in_next_observation():
     env = LongHorizonGlobalTrajectoryPlanningEnv(layout_tiles=np.ones((4, 3)), num_movers=2, show_2D_plot=False, render_mode=None)
     try:

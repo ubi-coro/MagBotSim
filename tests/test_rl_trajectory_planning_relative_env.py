@@ -104,6 +104,13 @@ def test_rejects_jerk_control():
         _env(learn_jerk=True)
 
 
+@pytest.mark.parametrize('name', ['v_max_xy', 'a_max_xy'])
+@pytest.mark.parametrize('value', [0.0, -1.0, np.inf, np.nan])
+def test_rejects_invalid_dynamics_limits(name, value):
+    with pytest.raises(ValueError, match=f'{name} must be finite and positive'):
+        _env(**{name: value})
+
+
 def test_gymnasium_registration():
     env = gym.make('LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0', render_mode=None)
     assert env.spec is not None and env.spec.max_episode_steps == 250
