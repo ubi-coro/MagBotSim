@@ -11,6 +11,10 @@ from magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planni
     relative_observation,
 )
 
+######################################################
+# LongHorizonGlobalTrajectoryPlanningEnvRelative     #
+######################################################
+
 # one recorded state of 4 movers: positions, velocities, goals, previous actions
 POS = np.array([[0.3689, 0.2148], [0.1942, 0.5393], [0.7481, 0.1608], [0.7170, 0.4651]])
 VEL = np.array([[-0.6497, 0.7011], [0.3215, 0.7826], [-0.7632, -0.3319], [0.3543, -0.3186]])
@@ -153,6 +157,11 @@ def test_rejects_jerk_control():
 def test_rejects_invalid_dynamics_limits(name, value):
     with pytest.raises(ValueError, match=f'{name} must be finite and positive'):
         _env(**{name: value})
+
+
+######################################################
+# LongHorizonGlobalTrajectoryPlanningEnv             #
+######################################################
 
 
 @pytest.mark.parametrize('learn_jerk', [False, True])
