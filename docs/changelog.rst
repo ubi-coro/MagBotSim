@@ -1,13 +1,15 @@
 Changelog
 =========
 
-Pre-Release v1.6.0a6 (2026-12-18)
+Pre-Release v1.6.0a7 (2026-12-18)
 ---------------------------------
 
 General
 ^^^^^^^
 1. Reuse object coverage across observation, info and reward calculations in ``StateBasedGlobalPushingEnv`` and its
    derived environments when the object pose, goal and geometry are unchanged.
+2. Added ``LongHorizonGlobalTrajectoryPlanningEnvRelative``, which provides one relative observation block per mover 
+   for a shared actor. See :ref:`lh_global_trajectory_planning_relative_env`.
 
 Bug Fixes
 ^^^^^^^^^

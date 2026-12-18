@@ -108,13 +108,13 @@ Episode Termination and Truncation
 ----------------------------------
 
 Episodes are designed to run indefinitely with goals being continuously
-resampled. An episode only terminates under two conditions:
+resampled. An episode only ends under two conditions:
 
 1. **Collision**:
     If there is a collision, the episode terminates immediately.
 
 2. **Goal timeout**:
-    If no mover reaches any goal within a specified time limit (defined by the ``timeout_steps`` parameter, which defaults to 50 steps), the episode terminates.
+    If no mover reaches any goal within a specified time limit (defined by the ``timeout_steps`` parameter, which defaults to 50 steps), the episode is truncated.
     The timeout counter resets each time any mover reaches a goal.
 
 When any individual mover reaches its current goal, a new goal is automatically
@@ -173,6 +173,12 @@ To use the example, please install Stable-Baselines3 as described in the
         verbose=1
     )
     model.learn(total_timesteps=int(1e6))
+
+Variant with a Relative Observation
+-----------------------------------
+
+In the :ref:`relative variant <lh_global_trajectory_planning_relative_env>`, each mover's observation shows
+how far and in which direction its goal and the other movers are from its current position.
 
 Version History
 ---------------

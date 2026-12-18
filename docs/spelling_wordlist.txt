@@ -24,6 +24,7 @@ Halbach
 handover
 idx
 initialise
+kwargs
 Jacobian
 lh
 macOS
@@ -77,6 +78,7 @@ stl
 str
 subclasses
 subclassing
+tanh
 th
 timestep
 translational

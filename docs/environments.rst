@@ -27,3 +27,4 @@ A detailed documentation of all environments can be found in the following subse
     :caption: Trajectory Planning Environments
 
     environments/long_horizon_global_trajectory_planning_env
+    environments/long_horizon_global_trajectory_planning_relative_env
