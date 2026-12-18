@@ -10,13 +10,6 @@ import numpy as np
 from magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_env import LongHorizonGlobalTrajectoryPlanningEnv
 from magbotsim.utils.benchmark_utils import BENCHMARK_PLANNING_LAYOUTS
 
-# scales of the relative observation [m]; every value is about in [-1, 1]
-POS_SCALE = 0.5  # positions, offsets and goals
-WALL_SCALE = 0.1  # wall gaps, inside tanh: fine near a wall
-PAIR_SCALE = 0.05  # gaps between two movers, inside tanh
-MARGIN_SCALE = 0.1  # stopping margins, inside tanh
-OWN_DIM, PAIR_DIM = 12, 8  # values per mover: own values, values per other mover
-
 
 def relative_observation(
     positions: np.ndarray,
@@ -40,8 +33,14 @@ def relative_observation(
     :param a_max: the maximum acceleration [m/s²]
     :param v_max: the maximum velocity [m/s]
     :param offset_wall: inward offset of each wall used for wall collision detection [m]
-    :return: a numpy array of shape (num_movers * (OWN_DIM + PAIR_DIM * (num_movers - 1)),), the blocks in mover order
+    :return: a numpy array of shape ``(num_movers * (12 + 8 * (num_movers - 1)),)`` containing the blocks in mover order
     """
+    # Observation scales [m]
+    pos_scale = 0.5  # positions, offsets and goals
+    wall_scale = 0.1  # wall gaps
+    pair_scale = 0.05  # gaps between movers
+    margin_scale = 0.1  # stopping margins
+
     pos, vel, goal = positions, velocities, goals
     num_movers = pos.shape[0]
     error = goal - pos
@@ -52,11 +51,11 @@ def relative_observation(
     toward = np.maximum(vel[:, [0, 0, 1, 1]] * [-1, 1, -1, 1], 0.0)
     wall_margin = np.min(wall_gaps - toward**2 / (2 * a_max), axis=1, keepdims=True)
     parts = [
-        error / POS_SCALE,
-        np.linalg.norm(error, axis=1, keepdims=True) / POS_SCALE,
+        error / pos_scale,
+        np.linalg.norm(error, axis=1, keepdims=True) / pos_scale,
         vel / v_max,
-        np.tanh(wall_gaps / WALL_SCALE),
-        np.tanh(wall_margin / MARGIN_SCALE),
+        np.tanh(wall_gaps / wall_scale),
+        np.tanh(wall_margin / margin_scale),
         previous_actions,
     ]
     for k in range(1, num_movers):
@@ -70,11 +69,11 @@ def relative_observation(
         # the gap after both movers brake at a_max along each axis (optimistic: the norm of the acceleration is limited)
         margin = np.max(axis_gaps - closing**2 / (4 * a_max), axis=1, keepdims=True)
         parts += [
-            offset / POS_SCALE,
+            offset / pos_scale,
             rel_vel / v_max,
-            np.tanh(gap / PAIR_SCALE),
-            np.tanh(margin / MARGIN_SCALE),
-            (other_goal - pos) / POS_SCALE,
+            np.tanh(gap / pair_scale),
+            np.tanh(margin / margin_scale),
+            (other_goal - pos) / pos_scale,
         ]
     return np.concatenate(parts, axis=1).flatten()
 
@@ -83,7 +82,7 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
     """The planning environment on the layout of benchmark B0 (4x3 tiles) with a relative observation: one block of values
     per mover, each seen from that mover, so that one policy (a shared actor) can control every mover from its own block.
 
-    Block of mover i (OWN_DIM + PAIR_DIM * (num_movers - 1) values; 36 for 4 movers):
+    Each block contains 12 values for mover i and 8 values for each other mover, for a total of 36 values with 4 movers.
 
     - own values: goal error (goal - position) / 0.5 (2), goal distance / 0.5 (1), velocity / v_max (2), tanh(gap / 0.1) of
       the collision box to the walls at -x, +x, -y, +y (4), tanh(stopping margin / 0.1) to the walls (1), previous action (2);
@@ -141,7 +140,9 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
             raise ValueError('The relative observation requires a collision box of the same size for all movers.')
         self.table_size = np.array([np.max(self.x_pos_tiles) + self.tile_size[0], np.max(self.y_pos_tiles) + self.tile_size[1]])
         self.prev_action = np.zeros((self.num_movers, 2))
-        block_dim = OWN_DIM + PAIR_DIM * (self.num_movers - 1)
+        own_dim = 12
+        pair_dim = 8
+        block_dim = own_dim + pair_dim * (self.num_movers - 1)
         self.observation_space = gym.spaces.Dict(
             {
                 'observation': gym.spaces.Box(low=-np.inf, high=np.inf, shape=(self.num_movers * block_dim,), dtype=np.float64),
