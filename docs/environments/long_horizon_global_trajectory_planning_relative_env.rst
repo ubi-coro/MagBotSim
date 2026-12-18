@@ -5,9 +5,8 @@ Long-Horizon Global Trajectory Planning with Relative Observations
 
 ``LongHorizonGlobalTrajectoryPlanningEnvRelative`` is a variant of the :ref:`lh_global_trajectory_planning_env`.
 As in the original environment, each mover receives a new goal as soon as it reaches its current one.
-
-Each mover has its own observation block. A shared policy can use each block to choose that mover's action.
-
+The observation contains a separate set of features for each mover, describing its own state, its goal, and the other
+movers and their goals from its perspective. This allows the same policy to be applied independently to each mover.
 The variant uses acceleration commands only. By default, a step without a collision or a goal earns zero reward.
 The goal timeout is disabled by default, and ``gym.make()`` limits episodes to 250 steps.
 
