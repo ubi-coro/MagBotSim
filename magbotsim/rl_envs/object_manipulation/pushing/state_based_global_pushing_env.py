@@ -390,7 +390,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.num_elapsed_cycles = 0
 
     def _cache_system_boundary(self) -> None:
-        """Cache the union of tiles, including holes, using shared grid edges to avoid numerical cracks."""
+        """Cache the tile surface, boundary and ray geometry for this layout."""
         origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
         x_edges = origin[0] + np.arange(self.layout_tiles.shape[0] + 1) * 2 * self.tile_size[0]
         y_edges = origin[1] + np.arange(self.layout_tiles.shape[1] + 1) * 2 * self.tile_size[1]
@@ -410,6 +410,13 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self._use_axis_aligned_mover_boundary = (
             self._missing_boundary_boxes is not None and self.num_movers * (1 + len(self._missing_boundary_boxes)) <= 24
         )
+
+        # Include a ring of missing tiles around the layout. Box sizes vary per ray query.
+        pitch = 2 * self.tile_size[:2]
+        indices = np.argwhere(np.pad(self.layout_tiles, 1) == 0) - 1
+        self._ray_lo = origin + indices * pitch
+        self._ray_hi = origin + (indices + 1) * pitch
+        self._ray_divisors = np.where(np.abs(self._RAY_DIRECTIONS) < 1e-12, 1e-12, self._RAY_DIRECTIONS)[:, None, :]
 
     @staticmethod
     def _yaw(qpos: np.ndarray) -> float:
@@ -1760,16 +1767,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         :param half_size: the box's (x,y) half-sizes, shape (2,), or a float
         :return: the free distances in meters, not scaled. Shape: (8,)
         """
-        pitch = 2 * self.tile_size[:2]
-        origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
-        missing = np.argwhere(np.pad(self.layout_tiles, 1) == 0) - 1  # including a ring around the layout
-        lo, hi = origin + missing * pitch - half_size, origin + (missing + 1) * pitch + half_size
-        u = np.where(np.abs(self._RAY_DIRECTIONS) < 1e-12, 1e-12, self._RAY_DIRECTIONS)[:, None, :]
+        lo, hi = self._ray_lo - half_size, self._ray_hi + half_size
+        u = self._ray_divisors
         t1, t2 = (lo - xy) / u, (hi - xy) / u  # (8, num missing, 2)
         enter, leave = np.minimum(t1, t2).max(-1), np.maximum(t1, t2).min(-1)
-        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), np.inf).min(-1)
-
-        return dist
+        return np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), np.inf).min(-1)
 
     def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
         """Return the clipped and scaled boundary distances for object-centric observations.

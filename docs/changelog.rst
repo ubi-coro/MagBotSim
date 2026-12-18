@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Pre-Release v1.6.0a4 (2026-12-18)
+Pre-Release v1.6.0a5 (2026-12-18)
 ---------------------------------
 
 General
@@ -20,6 +20,7 @@ Bug Fixes
    to keep its top 65 mm above the tile surface across different tile thicknesses.
 7. Fixed incorrect dynamics limiting after physical contacts by using measured velocities and commanded accelerations for 
    XY motion and C-axis rotation. Retained analytical C-axis braking.
+8. Optimized boundary ray computation by caching static tile geometry and ray directions.
 
 Release v1.5.0 (2026-12-15)
 ---------------------------
