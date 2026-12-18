@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_relative_env import (
-    LongHorizonGlobalTrajectoryPlanningEnvB0Relative,
+    LongHorizonGlobalTrajectoryPlanningEnvRelative,
     relative_observation,
 )
 
@@ -19,11 +19,26 @@ PREV = np.array([[0.4383, -0.0028], [-0.0236, -0.3383], [-0.0333, 0.2041], [-0.4
 
 
 def _env(**kwargs):
-    return LongHorizonGlobalTrajectoryPlanningEnvB0Relative(std_noise=0.0, render_mode=None, **kwargs)
+    kwargs.setdefault('layout_tiles', np.ones((4, 3), dtype=np.int8))
+    return LongHorizonGlobalTrajectoryPlanningEnvRelative(std_noise=0.0, render_mode=None, **kwargs)
+
+
+def _recorded_observation():
+    return relative_observation(
+        POS,
+        VEL,
+        GOAL,
+        PREV,
+        table_size=np.array([0.96, 0.72]),
+        c_size=np.array([0.09, 0.09]),
+        a_max=10.0,
+        v_max=2.0,
+        layout_tiles=np.ones((4, 3), dtype=np.int8),
+    )
 
 
 def test_relative_observation_by_hand():
-    obs = relative_observation(POS, VEL, GOAL, PREV, np.array([0.96, 0.72]), np.array([0.09, 0.09]), a_max=10.0, v_max=2.0)
+    obs = _recorded_observation()
     assert obs.shape == (4 * 36,)
     # mover 0; e.g. the wall stopping margin (index 9): the -y gap 0.1248, the mover moves away from it
     expected = [
@@ -50,7 +65,7 @@ def test_wall_offset_affects_wall_gaps_and_margin_only():
 
 
 def test_neighbours_in_cyclic_order():
-    obs = relative_observation(POS, VEL, GOAL, PREV, np.array([0.96, 0.72]), np.array([0.09, 0.09]), a_max=10.0, v_max=2.0)
+    obs = _recorded_observation()
     blocks = obs.reshape(4, 36)
     for i in range(4):
         for k in range(1, 4):
@@ -94,6 +109,23 @@ def test_defaults():
     env.close()
 
 
+def test_missing_tile_limits_wall_gaps_and_stopping_margin():
+    layout = np.ones((3, 3), dtype=np.int8)
+    layout[1, 1] = 0
+    with _env(
+        layout_tiles=layout,
+        num_movers=1,
+        tile_params={'size': np.array([0.15, 0.12, 0.0176])},
+        collision_params={'shape': 'box', 'size': np.array([0.09, 0.09]), 'offset_wall': 0.01},
+    ) as env:
+        env.reset(seed=0)
+        # Only the corner of the box faces the missing tile at x = 0.30, y = 0.24.
+        env.reload_model(mover_start_xy_pos=np.array([[0.17, 0.18]]), mover_goal_xy_pos=env.goals)
+        obs, _, terminated, _, _ = env.step(np.zeros(2))
+        assert not terminated
+        np.testing.assert_allclose(obs['observation'][5:10], np.tanh(np.array([0.07, 0.03, 0.08, 0.44, 0.03]) / 0.1))
+
+
 def test_rejects_circle():
     with pytest.raises(ValueError):
         _env(collision_params={'shape': 'circle', 'size': 0.11})
@@ -112,7 +144,7 @@ def test_rejects_invalid_dynamics_limits(name, value):
 
 
 def test_gymnasium_registration():
-    env = gym.make('LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0', render_mode=None)
+    env = gym.make('LongHorizonGlobalTrajectoryPlanningEnvRelative-v0', layout_tiles=np.ones((4, 3), dtype=np.int8), render_mode=None)
     assert env.spec is not None and env.spec.max_episode_steps == 250
     obs, _ = env.reset(seed=0)
     assert obs['observation'].shape == (4 * 36,)

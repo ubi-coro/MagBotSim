@@ -8,7 +8,6 @@ import gymnasium as gym
 import numpy as np
 
 from magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_env import LongHorizonGlobalTrajectoryPlanningEnv
-from magbotsim.utils.benchmark_utils import BENCHMARK_PLANNING_LAYOUTS
 
 
 def relative_observation(
@@ -20,18 +19,20 @@ def relative_observation(
     c_size: np.ndarray,
     a_max: float,
     v_max: float,
+    layout_tiles: np.ndarray,
     offset_wall: float = 0.0,
 ) -> np.ndarray:
-    """Compute one block of values per mover, each seen from that mover (see ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative``).
+    """Compute one block of values per mover, each seen from that mover (see ``LongHorizonGlobalTrajectoryPlanningEnvRelative``).
 
     :param positions: a numpy array of shape (num_movers, 2) containing the (x,y)-positions of the movers
     :param velocities: a numpy array of shape (num_movers, 2) containing the (x,y)-velocities of the movers
     :param goals: a numpy array of shape (num_movers, 2) containing the (x,y) goal positions of the movers
     :param previous_actions: a numpy array of shape (num_movers, 2) containing the previous actions of the movers, in [-1, 1]
-    :param table_size: a numpy array of shape (2,) containing the size of the rectangular tile layout in x and y [m]
+    :param table_size: a numpy array of shape (2,) containing the full grid dimensions in x and y [m], including missing tiles
     :param c_size: a numpy array of shape (2,) containing the x and y half-size of the collision box of a mover [m]
     :param a_max: the maximum acceleration [m/s²]
     :param v_max: the maximum velocity [m/s]
+    :param layout_tiles: grid of present (1) and missing (0) tiles indexed by x and y
     :param offset_wall: inward offset of each wall used for wall collision detection [m]
     :return: a numpy array of shape ``(num_movers * (12 + 8 * (num_movers - 1)),)`` containing the blocks in mover order
     """
@@ -47,6 +48,22 @@ def relative_observation(
     # gaps between the collision box and the walls at -x, +x, -y, +y (0: touching)
     wall_clearance = c_size + offset_wall
     wall_gaps = np.concatenate([pos - wall_clearance, table_size - wall_clearance - pos], axis=1)[:, [0, 2, 1, 3]]
+    if not layout_tiles.all():
+        # A missing tile blocks motion along an axis if the mover overlaps it on the other axis.
+        pitch = table_size / layout_tiles.shape
+        missing_centers = (np.argwhere(layout_tiles == 0) + 0.5) * pitch
+        delta = missing_centers - pos[:, None, :]
+        gaps = np.abs(delta) - (pitch / 2 + wall_clearance)
+        for axis in (0, 1):
+            gap, cross_gap = gaps[:, :, axis], gaps[:, :, 1 - axis]
+            # At contact or overlap, report penetration along the nearest face.
+            blocked = (cross_gap <= 0) & (gap >= cross_gap)
+            for side, sign in enumerate((-1, 1)):
+                ahead = sign * delta[:, :, axis] > 0
+                nearest = np.min(gap, axis=1, where=blocked & ahead, initial=np.inf)
+                index = 2 * axis + side
+                wall_gaps[:, index] = np.minimum(wall_gaps[:, index], nearest)
+
     # speed towards each wall and the smallest wall gap left after braking at a_max (negative: too late to stop)
     toward = np.maximum(vel[:, [0, 0, 1, 1]] * [-1, 1, -1, 1], 0.0)
     wall_margin = np.min(wall_gaps - toward**2 / (2 * a_max), axis=1, keepdims=True)
@@ -78,9 +95,9 @@ def relative_observation(
     return np.concatenate(parts, axis=1).flatten()
 
 
-class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajectoryPlanningEnv):
-    """The planning environment on the layout of benchmark B0 (4x3 tiles) with a relative observation: one block of values
-    per mover, each seen from that mover, so that one policy (a shared actor) can control every mover from its own block.
+class LongHorizonGlobalTrajectoryPlanningEnvRelative(LongHorizonGlobalTrajectoryPlanningEnv):
+    """The LongHorizonGlobalTrajectoryPlanningEnv with one relative observation block per mover. A shared actor can control each mover
+    from its own block.
 
     Each block contains 12 values for mover i and 8 values for each other mover, for a total of 36 values with 4 movers.
 
@@ -102,13 +119,15 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
     collision (-20) better than a mover that waits longer than 20 steps), and no goal timeout. The collision shape must be a
     box of the same size for all movers. Both ``v_max_xy`` and ``a_max_xy`` must be finite and positive.
 
+    :param layout_tiles: a numpy array of shape (num_tiles_x, num_tiles_y) with 1 for present tiles and 0 for missing tiles.
+        Wall gaps include the edges of missing tiles.
     :param num_movers: the number of movers, defaults to 4
-    :param kwargs: further parameters of ``LongHorizonGlobalTrajectoryPlanningEnv`` (not ``layout_tiles``, ``num_movers`` or
-        ``learn_jerk``)
+    :param kwargs: further parameters of ``LongHorizonGlobalTrajectoryPlanningEnv`` except ``learn_jerk``
     """
 
     def __init__(
         self,
+        layout_tiles: np.ndarray,
         num_movers: int = 4,
         show_2D_plot: bool = False,
         mover_params: dict[str, Any] | None = None,
@@ -127,7 +146,7 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
         if collision_params is None:
             collision_params = {'shape': 'box', 'size': np.array([0.09, 0.09]), 'offset': 0.0, 'offset_wall': 0.0}
         super().__init__(
-            layout_tiles=BENCHMARK_PLANNING_LAYOUTS[0],
+            layout_tiles=layout_tiles,
             num_movers=num_movers,
             show_2D_plot=show_2D_plot,
             mover_params=mover_params,
@@ -181,6 +200,7 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
             c_size=self.c_size,
             a_max=self.a_max_xy,
             v_max=self.v_max_xy,
+            layout_tiles=self.layout_tiles,
             offset_wall=self.c_size_offset_wall,
         )
         return observation

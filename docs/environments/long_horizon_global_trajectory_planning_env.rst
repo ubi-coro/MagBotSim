@@ -177,9 +177,10 @@ To use the example, please install Stable-Baselines3 as described in the
 Variant with a Relative Observation
 -----------------------------------
 
-``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``) is this
-environment on the layout of benchmark B0 (4x3 tiles) with a relative observation: one block of values per mover, each seen
-from that mover. One policy (a shared actor) can then control every mover from its own block.
+``LongHorizonGlobalTrajectoryPlanningEnvRelative``provides one
+block of relative observations per mover. One policy (a shared actor) can control every mover from its own block.
+The required ``layout_tiles`` argument is a two-dimensional NumPy array indexed by x and y, with 1 for present tiles
+and 0 for missing tiles. Wall gaps and stopping margins account for the edges of missing tiles.
 
 The block of mover :math:`i` contains :math:`12 + 8\,(n - 1)` values for :math:`n` movers (36 for 4 movers):
 
@@ -197,7 +198,7 @@ per other mover (8 each)    offset / 0.5 (2), relative velocity / ``v_max_xy`` (
 A stopping margin is the gap left if the movers braked now at ``a_max_xy``: to a wall, the wall gap minus
 :math:`v^2 / (2 a_{max})` with the speed :math:`v` towards that wall (the smallest over the walls); between two movers, the gap
 along an axis minus :math:`c^2 / (4 a_{max})` with the closing speed :math:`c` along that axis (both brake; the larger over the
-axes). All values are about in :math:`[-1, 1]`, so no input normalization is needed.
+axes). Position offsets and goal distances use a fixed scale of 0.5 m, so their magnitude can exceed 1 on larger layouts.
 
 ``'achieved_goal'`` and ``'desired_goal'`` are unchanged, so ``compute_reward()`` works as before. Since the blocks contain the
 goals, relabeling goals (HER) is not valid. The defaults differ from this environment: 4 movers with a side length of 0.113 m
@@ -208,12 +209,15 @@ episodes of 250 steps (``gym.make``).
 
     import gymnasium as gym
     import magbotsim
+    import numpy as np
 
     gym.register_envs(magbotsim)
 
-    env = gym.make('LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0', render_mode=None)
-    obs, _ = env.reset(seed=0)
-    blocks = obs['observation'].reshape(env.unwrapped.num_movers, -1)  # one row per mover
+    layout = np.ones((5, 3), dtype=np.int8)
+    layout[2, 1] = 0
+    with gym.make('LongHorizonGlobalTrajectoryPlanningEnvRelative-v0', layout_tiles=layout, render_mode=None) as env:
+        obs, _ = env.reset(seed=0)
+        blocks = obs['observation'].reshape(env.unwrapped.num_movers, -1)  # one row per mover
 
 Version History
 ---------------

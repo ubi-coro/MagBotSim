@@ -8,9 +8,8 @@ General
 ^^^^^^^
 1. Reuse object coverage across observation, info and reward calculations in ``StateBasedGlobalPushingEnv`` and its
    derived environments when the object pose, goal and geometry are unchanged.
-2. Added ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``): the
-   planning environment on the B0 layout with a relative observation, one block of values per mover seen from that mover
-   (for a shared actor). See :ref:`lh_global_trajectory_planning_env`.
+2. Added ``LongHorizonGlobalTrajectoryPlanningEnvRelative``, which provides one relative observation block per mover 
+   for a shared actor. See :ref:`lh_global_trajectory_planning_env`.
 
 Bug Fixes
 ^^^^^^^^^
