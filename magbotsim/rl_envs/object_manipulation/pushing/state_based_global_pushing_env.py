@@ -247,6 +247,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self._episode_goal_poly: sg.Polygon | sg.MultiPolygon | None = None
         self._episode_desired_goal: np.ndarray | None = None
         self._episode_object_geoms: np.ndarray | None = None
+        self._last_coverage: tuple[np.ndarray, float] | None = None
         self._episode_outline: sg.Polygon | sg.MultiPolygon | None = None  # object_centric_obs: the object's outline
 
         self.object_sliding_friction = object_sliding_friction
@@ -1016,6 +1017,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             self._cache_object_footprint()
         self._object_goal_boundary_distance = self._object_boundary_distance(self.object_xy_goal_pos, self.object_goal_yaw)
 
+        self._last_coverage = None
         if self.learn_pose or self.object_centric_obs:
             episode_geoms = self._geoms(name='object')
             self._episode_object_geoms = episode_geoms.copy()
@@ -1481,31 +1483,23 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         :param object_geoms: a numpy array containing geometry data for the object. Shape: (batch_size,max_num_geoms,5)
         :return: the coverage ratio between 0.0 and 1.0, where 1.0 means perfect overlap
         """
-        # Fast path for single-step calls within the current episode.
-        #
-        # Both the object's base shape (geoms) and the desired-goal polygon are
-        # episode-constant.  When this method is called with the episode's own goal
-        # (batch_size == 1 and both desired_goal and geoms match the cached values) we can skip all
-        # _geom_to_shapely construction and the full goal-polygon build entirely.
-        #
-        # HER compute_reward calls pass varied desired_goals (and potentially geoms
-        # from past episodes), so they fall through to the general path below.
         if (
             self._episode_base_poly is not None
             and achieved_goal.shape[0] == 1
             and np.array_equal(desired_goal[0], self._episode_desired_goal)
             and np.array_equal(object_geoms[0], self._episode_object_geoms)
         ):
-            object_poly = self._pose_poly(self._episode_base_poly, achieved_goal[0])
-            return np.array(
-                [
-                    np.clip(
-                        self._episode_goal_poly.intersection(object_poly).area / self._episode_goal_poly.area,
-                        0,
-                        1,
-                    )
-                ]
-            )
+            # Observation, info and reward can request coverage for the same pose.
+            pose = achieved_goal[0]
+            if self._last_coverage is not None:
+                last_pose, coverage = self._last_coverage
+                if pose.dtype == last_pose.dtype and np.array_equal(pose, last_pose):
+                    return np.array([coverage])
+
+            object_poly = self._pose_poly(self._episode_base_poly, pose)
+            coverage = np.clip(self._episode_goal_poly.intersection(object_poly).area / self._episode_goal_poly.area, 0, 1)
+            self._last_coverage = (pose.copy(), coverage)
+            return np.array([coverage])
 
         object_polys = [self._body_to_shapely(geoms, pose) for geoms, pose in zip(object_geoms, achieved_goal, strict=True)]
         goal_polys = [self._body_to_shapely(geoms, pose) for geoms, pose in zip(object_geoms, desired_goal, strict=True)]

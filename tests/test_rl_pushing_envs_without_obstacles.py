@@ -2,6 +2,8 @@
 # Copyright (c) 2025 Lara Bergmann, Bielefeld University #
 ##########################################################
 
+from unittest.mock import patch
+
 import mujoco
 import numpy as np
 import pytest
@@ -37,6 +39,29 @@ def test_first_success_without_early_termination():
             _, _, terminated, _, info = env.step(np.zeros(env.action_space.shape))
             assert info['is_success'] and not terminated
             assert info['time_to_success_s'] == pytest.approx(2 * env.cycle_time)
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('object_centric_obs', [False, True])
+def test_coverage_reuse_and_reset(object_centric_obs):
+    """Compute coverage once per pose and discard it when the episode goal changes."""
+    env = StateBasedGlobalPushingEnv(render_mode=None, learn_pose=True, object_centric_obs=object_centric_obs, num_cycles=1)
+    try:
+        options = {'object_start_yaw': 0.0, 'object_goal_yaw': 0.0, 'object_xy_start_pos': [0.3, 0.3], 'object_xy_goal_pos': [0.65, 0.3]}
+        env.reset(seed=42, options=options)
+        with patch.object(env, '_pose_poly', wraps=env._pose_poly) as pose_poly:
+            obs, _, _, _, info = env.step(np.zeros(env.action_space.shape))
+            assert pose_poly.call_count == 1
+
+        # The old goal becomes the new start, so the same pose must change from full to zero coverage.
+        goal = obs['desired_goal']
+        assert env.compute_reward(goal, goal, info).item() == pytest.approx(env.object_at_goal_reward)
+        env.object_noise_xy_pos = env.object_noise_yaw = 0.0
+        options.update(object_xy_start_pos=goal[:2], object_xy_goal_pos=[0.3, 0.3])
+        obs, info = env.reset(seed=42, options=options)
+        np.testing.assert_array_equal(obs['achieved_goal'], goal)
+        assert info['goal_metric'].item() == 0.0
     finally:
         env.close()
 

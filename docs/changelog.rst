@@ -1,11 +1,13 @@
 Changelog
 =========
 
-Pre-Release v1.6.0a5 (2026-12-18)
+Pre-Release v1.6.0a6 (2026-12-18)
 ---------------------------------
 
 General
 ^^^^^^^
+1. Reuse object coverage across observation, info and reward calculations in ``StateBasedGlobalPushingEnv`` and its
+   derived environments when the object pose, goal and geometry are unchanged.
 
 Bug Fixes
 ^^^^^^^^^
