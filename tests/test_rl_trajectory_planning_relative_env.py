@@ -10,6 +10,7 @@ from magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planni
     LongHorizonGlobalTrajectoryPlanningEnvRelative,
     relative_observation,
 )
+from magbotsim.utils.benchmark_utils import BENCHMARK_PLANNING_LAYOUTS, BENCHMARK_PLANNING_NUM_MOVERS
 
 # one recorded state of 4 movers: positions, velocities, goals, previous actions
 POS = np.array([[0.3689, 0.2148], [0.1942, 0.5393], [0.7481, 0.1608], [0.7170, 0.4651]])
@@ -149,3 +150,19 @@ def test_gymnasium_registration():
     obs, _ = env.reset(seed=0)
     assert obs['observation'].shape == (4 * 36,)
     env.close()
+
+
+@pytest.mark.parametrize('benchmark', range(len(BENCHMARK_PLANNING_LAYOUTS)), ids=lambda i: f'B{i}')
+def test_relative_planning_benchmark(benchmark):
+    num_movers = BENCHMARK_PLANNING_NUM_MOVERS[benchmark]
+    with gym.make(f'LongHorizonGlobalTrajectoryPlanningEnvRelativeB{benchmark}-v0', render_mode=None) as env:
+        assert isinstance(env.unwrapped, LongHorizonGlobalTrajectoryPlanningEnvRelative)
+        assert env.spec is not None and env.spec.max_episode_steps == 250
+        assert env.unwrapped.num_movers == num_movers
+        np.testing.assert_array_equal(env.unwrapped.layout_tiles, BENCHMARK_PLANNING_LAYOUTS[benchmark])
+
+        obs, _ = env.reset(seed=0)
+        assert obs['observation'].shape == (num_movers * (12 + 8 * (num_movers - 1)),)
+        assert env.observation_space.contains(obs)
+        obs, *_ = env.step(np.zeros(2 * num_movers))
+        assert env.observation_space.contains(obs)

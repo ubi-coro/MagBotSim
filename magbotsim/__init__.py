@@ -13,7 +13,7 @@ from magbotsim.reconfigurability.docking_collision_proxies import DockingCollisi
 from magbotsim.reconfigurability.docking_handover import DockingHandover
 from magbotsim.rl_envs.basic_multi_agent_env import BasicMagBotMultiAgentEnv
 from magbotsim.rl_envs.basic_single_agent_env import BasicMagBotSingleAgentEnv
-from magbotsim.utils.benchmark_utils import BENCHMARK_PLANNING_LAYOUTS
+from magbotsim.utils.benchmark_utils import BENCHMARK_PLANNING_LAYOUTS, BENCHMARK_PLANNING_NUM_MOVERS
 from magbotsim.utils.impedance_control import MoverImpedanceController
 from magbotsim.utils.rendering import Matplotlib2DViewer, MujocoViewerCollection
 
@@ -51,11 +51,19 @@ def register_gymnasium_envs():
             id=f'LongHorizonGlobalTrajectoryPlanningEnvB{i}-v0',
             entry_point=f'magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_env:LongHorizonGlobalTrajectoryPlanningEnvB{i}',
         )
-    register(
-        id='LongHorizonGlobalTrajectoryPlanningEnvRelative-v0',
-        entry_point='magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_relative_env:LongHorizonGlobalTrajectoryPlanningEnvRelative',
-        max_episode_steps=250,
-    )
+
+    # Relative Trajectory Planning
+    env_name = 'LongHorizonGlobalTrajectoryPlanningEnvRelative'
+    entry_point = f'magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_relative_env:{env_name}'
+    register(id=f'{env_name}-v0', entry_point=entry_point, max_episode_steps=250)
+
+    for i, (layout, num_movers) in enumerate(zip(BENCHMARK_PLANNING_LAYOUTS, BENCHMARK_PLANNING_NUM_MOVERS, strict=True)):
+        register(
+            id=f'{env_name}B{i}-v0',
+            entry_point=entry_point,
+            kwargs={'layout_tiles': layout, 'num_movers': num_movers},
+            max_episode_steps=250,
+        )
 
     #######################
     # Object Manipulation #
