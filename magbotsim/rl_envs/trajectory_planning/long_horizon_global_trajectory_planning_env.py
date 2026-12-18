@@ -634,7 +634,7 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
         self,
         achieved_goal: np.ndarray,
         desired_goal: np.ndarray,
-        info: dict[str, Any] | None = None,
+        info: np.ndarray | dict[str, Any] | None = None,
     ) -> np.ndarray | bool:
         """Check whether the truncation condition is satisfied. Since the environment continues indefinitely, there is no
         truncation, unless the ``timeout_steps`` parameter is set, in which case an episode is truncated if no mover has
@@ -644,7 +644,7 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
             (x,y)-positions already achieved
         :param desired_goal: a numpy array of shape (batch_size, length desired_goal) or (length desired_goal,) containing the
             (x,y) goal positions of all movers
-        :param info: a dictionary containing auxiliary information, defaults to None
+        :param info: a dictionary or an array of dictionaries, one per batch entry. Missing ``steps_since_goal`` values default to zero.
         :return:
 
             - if batch_size > 1:
@@ -658,13 +658,14 @@ class LongHorizonGlobalTrajectoryPlanningEnv(BasicMagBotSingleAgentEnv):
             return np.array([False] * batch_size) if batch_size > 1 else False
 
         if info is None:
-            steps_since_goal = np.array([0] * batch_size) if batch_size > 1 else 0
+            steps_since_goal = np.zeros(batch_size, dtype=int)
         elif isinstance(info, np.ndarray):
-            steps_since_goal = np.array([i['steps_since_goal'] for i in info])
+            steps_since_goal = np.array([entry.get('steps_since_goal', 0) for entry in info])
         else:
-            steps_since_goal = info['steps_since_goal']
+            steps_since_goal = np.full(batch_size, info.get('steps_since_goal', 0))
 
-        return steps_since_goal >= self.timeout_steps
+        truncated = steps_since_goal >= self.timeout_steps
+        return truncated if batch_size > 1 else bool(truncated[0])
 
     def compute_reward(
         self,
