@@ -78,6 +78,7 @@ stl
 str
 subclasses
 subclassing
+tanh
 th
 timestep
 translational
