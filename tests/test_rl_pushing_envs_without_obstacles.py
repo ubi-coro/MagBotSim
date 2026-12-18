@@ -2,6 +2,8 @@
 # Copyright (c) 2025 Lara Bergmann, Bielefeld University #
 ##########################################################
 
+from unittest.mock import patch
+
 import mujoco
 import numpy as np
 import pytest
@@ -37,6 +39,29 @@ def test_first_success_without_early_termination():
             _, _, terminated, _, info = env.step(np.zeros(env.action_space.shape))
             assert info['is_success'] and not terminated
             assert info['time_to_success_s'] == pytest.approx(2 * env.cycle_time)
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize('object_centric_obs', [False, True])
+def test_coverage_reuse_and_reset(object_centric_obs):
+    """Compute coverage once per pose and discard it when the episode goal changes."""
+    env = StateBasedGlobalPushingEnv(render_mode=None, learn_pose=True, object_centric_obs=object_centric_obs, num_cycles=1)
+    try:
+        options = {'object_start_yaw': 0.0, 'object_goal_yaw': 0.0, 'object_xy_start_pos': [0.3, 0.3], 'object_xy_goal_pos': [0.65, 0.3]}
+        env.reset(seed=42, options=options)
+        with patch.object(env, '_pose_poly', wraps=env._pose_poly) as pose_poly:
+            obs, _, _, _, info = env.step(np.zeros(env.action_space.shape))
+            assert pose_poly.call_count == 1
+
+        # The old goal becomes the new start, so the same pose must change from full to zero coverage.
+        goal = obs['desired_goal']
+        assert env.compute_reward(goal, goal, info).item() == pytest.approx(env.object_at_goal_reward)
+        env.object_noise_xy_pos = env.object_noise_yaw = 0.0
+        options.update(object_xy_start_pos=goal[:2], object_xy_goal_pos=[0.3, 0.3])
+        obs, info = env.reset(seed=42, options=options)
+        np.testing.assert_array_equal(obs['achieved_goal'], goal)
+        assert info['goal_metric'].item() == 0.0
     finally:
         env.close()
 
@@ -429,11 +454,11 @@ def test_commanded_acceleration_observation(rotation):
         np.testing.assert_allclose(env.get_mover_set_acc(), expected)
         np.testing.assert_allclose(obs['observation'][-expected.size :], expected.ravel())
         if rotation:
-            np.testing.assert_allclose(env.set_vel_c, expected[:, 2:] * env.cycle_time)
+            np.testing.assert_allclose(env.get_mover_qvel(env.mover_names)[:, -1:], expected[:, 2:] * env.cycle_time)
             # Zero jerk preserves the commanded acceleration.
             env.step(np.zeros_like(action).ravel())
             np.testing.assert_allclose(env.get_mover_set_acc(), expected)
-            np.testing.assert_allclose(env.set_vel_c, 2 * expected[:, 2:] * env.cycle_time)
+            np.testing.assert_allclose(env.get_mover_qvel(env.mover_names)[:, -1:], 2 * expected[:, 2:] * env.cycle_time)
 
         env.reset(seed=43)
         np.testing.assert_array_equal(env.get_mover_set_acc(), np.zeros_like(expected))
@@ -447,7 +472,7 @@ def test_commanded_acceleration_observation(rotation):
 
 
 @pytest.mark.parametrize('learn_jerk', [False, True])
-def test_velocity_limits_use_commands_but_observations_use_measurements(learn_jerk):
+def test_velocity_limits_use_measured_xy_and_c(learn_jerk):
     env = StateBasedGlobalPushingEnv(
         num_movers=2,
         render_mode=None,
@@ -463,21 +488,21 @@ def test_velocity_limits_use_commands_but_observations_use_measurements(learn_je
     try:
         env.reset(seed=42)
         direction = np.array([[0.6, 0.8, 1.0], [-0.8, 0.6, -1.0]])
-        env.data.qvel[env.mover_qvel_qacc_indices[:, [0, 1, -1]]] = direction * 0.01
         action = direction * (100.0 if learn_jerk else 0.1)
 
-        # Both modes command 0.1 acceleration in the first cycle and reach the speed limit in the second.
-        for speed in (0.1 * env.cycle_time, env.v_max_xy):
+        # A stopped mover must be able to accelerate again on all axes.
+        limits = np.array([env.v_max_xy, env.v_max_xy, env.v_max_c])
+        for speed, expected_acc in [(limits, 0.0), (0.0, 0.1)]:
+            env.data.qvel[env.mover_qvel_qacc_indices[:, [0, 1, -1]]] = direction * speed
             obs, *_ = env.step(action.ravel())
-            commanded = np.column_stack((env.set_vel_xy, env.set_vel_c))
-            np.testing.assert_allclose(commanded, direction * speed)
+            ids = np.column_stack((env.mover_actuator_x_ids, env.mover_actuator_y_ids, env.mover_actuator_c_ids))
+            acc = env.get_mover_set_acc() if learn_jerk else env.data.ctrl[ids]
+            np.testing.assert_allclose(acc, direction * expected_acc, atol=1e-12)
             measured = env.get_mover_qvel(env.mover_names, add_noise=False)[:, [0, 1, -1]]
-            assert not np.allclose(measured, commanded)
             np.testing.assert_allclose(obs['observation'][8:14].reshape(2, 3), measured)
 
         env.reset(seed=43)
-        np.testing.assert_array_equal(env.set_vel_xy, np.zeros((2, 2)))
-        np.testing.assert_array_equal(env.set_vel_c, np.zeros((2, 1)))
+        np.testing.assert_array_equal(env.get_mover_qvel(env.mover_names)[:, -1:], np.zeros((2, 1)))
     finally:
         env.close()
 
@@ -987,7 +1012,7 @@ def test_c_acceleration_brakes_to_rest_at_angle_limits():
             yaw += env.get_mover_qvel(env.mover_names, add_noise=False)[:, -1] * env.cycle_time
             assert np.max(np.abs(yaw)) <= env.p_max_c + 1e-10
         np.testing.assert_allclose(yaw, [np.pi, -np.pi], rtol=0.0, atol=1e-10)
-        np.testing.assert_allclose(env.set_vel_c, 0.0, atol=1e-10)
+        np.testing.assert_allclose(env.get_mover_qvel(env.mover_names)[:, -1], 0.0, atol=1e-10)
     finally:
         env.close()
 
@@ -1046,12 +1071,12 @@ def test_c_jerk_brakes_to_rest_at_angle_limits(a_max_c):
                 env.step(action.ravel())
                 yaw = env._get_yaw_from_qpos(env.get_mover_qpos(mover_names=env.mover_names, add_noise=False))
                 assert np.max(np.abs(yaw)) <= env.p_max_c + 1e-10
-                assert np.min(signs * env.set_vel_c[:, 0]) >= -1e-10
+                assert np.min(signs * env.get_mover_qvel(env.mover_names)[:, -1]) >= -1e-10
                 assert np.max(np.abs(env.get_mover_set_acc()[:, 2])) <= env.a_max_c + 1e-10
                 assert np.max(np.abs(env.data.ctrl[env.mover_actuator_c_ids])) <= env.j_max_c
 
             np.testing.assert_allclose(yaw, signs * env.p_max_c, atol=1e-6)
-            np.testing.assert_allclose(env.set_vel_c, 0.0, atol=1e-10)
+            np.testing.assert_allclose(env.get_mover_qvel(env.mover_names)[:, -1], 0.0, atol=1e-10)
             np.testing.assert_allclose(env.get_mover_set_acc()[:, 2], 0.0, atol=1e-10)
     finally:
         env.close()

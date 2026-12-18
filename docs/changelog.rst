@@ -1,12 +1,14 @@
 Changelog
 =========
 
-Pre-Release v1.6.0a4 (2026-12-17)
+Pre-Release v1.6.0a7 (2026-12-18)
 ---------------------------------
 
 General
 ^^^^^^^
-1. Added ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``): the
+1. Reuse object coverage across observation, info and reward calculations in ``StateBasedGlobalPushingEnv`` and its
+   derived environments when the object pose, goal and geometry are unchanged.
+2. Added ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative`` (``LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0``): the
    planning environment on the B0 layout with a relative observation, one block of values per mover seen from that mover
    (for a shared actor). See :ref:`lh_global_trajectory_planning_env`.
 
@@ -21,6 +23,9 @@ Bug Fixes
 5. Fixed stale goal positions in observations after goal resampling.
 6. Aligned the table top with the bottom of the tiles and added supports beneath the optional profile frame
    to keep its top 65 mm above the tile surface across different tile thicknesses.
+7. Fixed incorrect dynamics limiting after physical contacts by using measured velocities and commanded accelerations for 
+   XY motion and C-axis rotation. Retained analytical C-axis braking.
+8. Optimized boundary ray computation by caching static tile geometry and ray directions.
 
 Release v1.5.0 (2026-12-15)
 ---------------------------

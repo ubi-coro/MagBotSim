@@ -247,6 +247,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self._episode_goal_poly: sg.Polygon | sg.MultiPolygon | None = None
         self._episode_desired_goal: np.ndarray | None = None
         self._episode_object_geoms: np.ndarray | None = None
+        self._last_coverage: tuple[np.ndarray, float] | None = None
         self._episode_outline: sg.Polygon | sg.MultiPolygon | None = None  # object_centric_obs: the object's outline
 
         self.object_sliding_friction = object_sliding_friction
@@ -294,9 +295,6 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.a_max_xy = a_max_xy
         self.j_max_xy = j_max_xy
 
-        # commanded velocity
-        self.set_vel_xy = np.zeros((self.num_movers, 2), dtype=np.float64)
-        self.set_vel_c = np.zeros((self.num_movers, 1), dtype=np.float64)
         self._c_braking_direction = np.zeros(self.num_movers, dtype=np.int8)
 
         self.p_max_c = p_max_c
@@ -393,7 +391,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self.num_elapsed_cycles = 0
 
     def _cache_system_boundary(self) -> None:
-        """Cache the union of tiles, including holes, using shared grid edges to avoid numerical cracks."""
+        """Cache the tile surface, boundary and ray geometry for this layout."""
         origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
         x_edges = origin[0] + np.arange(self.layout_tiles.shape[0] + 1) * 2 * self.tile_size[0]
         y_edges = origin[1] + np.arange(self.layout_tiles.shape[1] + 1) * 2 * self.tile_size[1]
@@ -413,6 +411,13 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         self._use_axis_aligned_mover_boundary = (
             self._missing_boundary_boxes is not None and self.num_movers * (1 + len(self._missing_boundary_boxes)) <= 24
         )
+
+        # Include a ring of missing tiles around the layout. Box sizes vary per ray query.
+        pitch = 2 * self.tile_size[:2]
+        indices = np.argwhere(np.pad(self.layout_tiles, 1) == 0) - 1
+        self._ray_lo = origin + indices * pitch
+        self._ray_hi = origin + (indices + 1) * pitch
+        self._ray_divisors = np.where(np.abs(self._RAY_DIRECTIONS) < 1e-12, 1e-12, self._RAY_DIRECTIONS)[:, None, :]
 
     @staticmethod
     def _yaw(qpos: np.ndarray) -> float:
@@ -1012,6 +1017,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             self._cache_object_footprint()
         self._object_goal_boundary_distance = self._object_boundary_distance(self.object_xy_goal_pos, self.object_goal_yaw)
 
+        self._last_coverage = None
         if self.learn_pose or self.object_centric_obs:
             episode_geoms = self._geoms(name='object')
             self._episode_object_geoms = episode_geoms.copy()
@@ -1152,8 +1158,6 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         # reset mover control vars
         self._last_raw_yaw = None
         self._accumulated_yaw = 0.0
-        self.set_vel_xy.fill(0.0)
-        self.set_vel_c.fill(0.0)
         self._c_braking_direction.fill(0)
 
         # reset corrective movement measurement
@@ -1244,11 +1248,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         distance *= scale
         return min(0.0, turning, distance), max(0.0, turning, distance), direction * first_acc * da
 
-    def _limit_c_jerk(self, yaw: np.ndarray, acc: np.ndarray, action: np.ndarray, jerk: np.ndarray) -> None:
-        """Limit jerk in place so the mover can still brake to rest within both angle limits."""
+    def _limit_c_jerk(self, yaw: np.ndarray, vel: np.ndarray, acc: np.ndarray, action: np.ndarray, jerk: np.ndarray) -> None:
+        """Limit jerk in place using measured yaw and angular velocity and commanded acceleration."""
         dt = self.cycle_time
         for i in range(self.num_movers):
-            v, a = float(self.set_vel_c[i, 0]), float(acc[i, 0])
+            v, a = float(vel[i, 0]), float(acc[i, 0])
             direction = self._c_braking_direction[i]
             # Complete the braking ramp unless the command points away from the limit.
             if not direction or direction * action[i, 0] < 0 or (abs(v) < 1e-12 and abs(a) < 1e-12):
@@ -1279,9 +1283,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             action = action.reshape(action_shape)
 
         xy_action = action[:, :2]
+        qvel = self.get_mover_qvel(mover_names=self.mover_names, add_noise=True)
+        xy_vel = qvel[:, :2]
         if self.learn_mover_c_rotation:
             c_action = action[:, 2:]
-            c_vel = self.set_vel_c
+            c_vel = qvel[:, -1:]
             if self.p_max_c is not None:
                 mover_yaw = self._get_accumulated_mover_yaw()
 
@@ -1291,11 +1297,7 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
             # xy
             xy_acc = set_acc[:, :2]
             next_acc_xy_tmp, next_jerk_xy = self.ensure_max_dyn_val(current_values=xy_acc, max_value=self.a_max_xy, next_derivs=xy_action)
-            self.set_vel_xy, next_acc_xy = self.ensure_max_dyn_val(
-                current_values=self.set_vel_xy,
-                max_value=self.v_max_xy,
-                next_derivs=next_acc_xy_tmp,
-            )
+            _, next_acc_xy = self.ensure_max_dyn_val(current_values=xy_vel, max_value=self.v_max_xy, next_derivs=next_acc_xy_tmp)
             if (next_acc_xy_tmp != next_acc_xy).any():
                 next_jerk_xy = (next_acc_xy - xy_acc) / self.cycle_time
             xy_ctrl = next_jerk_xy.copy()
@@ -1312,16 +1314,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
 
                 next_jerk_c = np.clip((next_acc_c - c_acc) / self.cycle_time, -self.j_max_c, self.j_max_c)
                 if self.p_max_c is not None and self.j_max_c > 0 and self.a_max_c > 0:
-                    self._limit_c_jerk(mover_yaw, c_acc, c_action, next_jerk_c)
-
-                # Jerk clipping can prevent reaching next_vel_c in this cycle.
-                self.set_vel_c += (c_acc + next_jerk_c * self.cycle_time) * self.cycle_time
+                    self._limit_c_jerk(mover_yaw, c_vel, c_acc, c_action, next_jerk_c)
                 c_ctrl = np.squeeze(next_jerk_c)
         else:
             # xy
-            self.set_vel_xy, xy_ctrl = self.ensure_max_dyn_val(
-                current_values=self.set_vel_xy, max_value=self.v_max_xy, next_derivs=xy_action
-            )
+            _, xy_ctrl = self.ensure_max_dyn_val(current_values=xy_vel, max_value=self.v_max_xy, next_derivs=xy_action)
 
             # c
             if self.learn_mover_c_rotation:
@@ -1336,7 +1333,6 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
                     next_vel_c = np.clip(next_vel_c, -v_safe_c, v_safe_c)
 
                 next_acc_c = np.clip((next_vel_c - c_vel) / dt, -a_max, a_max)
-                self.set_vel_c = c_vel + next_acc_c * dt
                 c_ctrl = np.squeeze(next_acc_c)
 
         self.data.ctrl[self.mover_actuator_x_ids] = xy_ctrl[:, 0]
@@ -1487,31 +1483,23 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         :param object_geoms: a numpy array containing geometry data for the object. Shape: (batch_size,max_num_geoms,5)
         :return: the coverage ratio between 0.0 and 1.0, where 1.0 means perfect overlap
         """
-        # Fast path for single-step calls within the current episode.
-        #
-        # Both the object's base shape (geoms) and the desired-goal polygon are
-        # episode-constant.  When this method is called with the episode's own goal
-        # (batch_size == 1 and both desired_goal and geoms match the cached values) we can skip all
-        # _geom_to_shapely construction and the full goal-polygon build entirely.
-        #
-        # HER compute_reward calls pass varied desired_goals (and potentially geoms
-        # from past episodes), so they fall through to the general path below.
         if (
             self._episode_base_poly is not None
             and achieved_goal.shape[0] == 1
             and np.array_equal(desired_goal[0], self._episode_desired_goal)
             and np.array_equal(object_geoms[0], self._episode_object_geoms)
         ):
-            object_poly = self._pose_poly(self._episode_base_poly, achieved_goal[0])
-            return np.array(
-                [
-                    np.clip(
-                        self._episode_goal_poly.intersection(object_poly).area / self._episode_goal_poly.area,
-                        0,
-                        1,
-                    )
-                ]
-            )
+            # Observation, info and reward can request coverage for the same pose.
+            pose = achieved_goal[0]
+            if self._last_coverage is not None:
+                last_pose, coverage = self._last_coverage
+                if pose.dtype == last_pose.dtype and np.array_equal(pose, last_pose):
+                    return np.array([coverage])
+
+            object_poly = self._pose_poly(self._episode_base_poly, pose)
+            coverage = np.clip(self._episode_goal_poly.intersection(object_poly).area / self._episode_goal_poly.area, 0, 1)
+            self._last_coverage = (pose.copy(), coverage)
+            return np.array([coverage])
 
         object_polys = [self._body_to_shapely(geoms, pose) for geoms, pose in zip(object_geoms, achieved_goal, strict=True)]
         goal_polys = [self._body_to_shapely(geoms, pose) for geoms, pose in zip(object_geoms, desired_goal, strict=True)]
@@ -1773,16 +1761,11 @@ class StateBasedGlobalPushingEnv(BasicMagBotSingleAgentEnv):
         :param half_size: the box's (x,y) half-sizes, shape (2,), or a float
         :return: the free distances in meters, not scaled. Shape: (8,)
         """
-        pitch = 2 * self.tile_size[:2]
-        origin = np.array([self.x_pos_tiles[0, 0], self.y_pos_tiles[0, 0]]) - self.tile_size[:2]
-        missing = np.argwhere(np.pad(self.layout_tiles, 1) == 0) - 1  # including a ring around the layout
-        lo, hi = origin + missing * pitch - half_size, origin + (missing + 1) * pitch + half_size
-        u = np.where(np.abs(self._RAY_DIRECTIONS) < 1e-12, 1e-12, self._RAY_DIRECTIONS)[:, None, :]
+        lo, hi = self._ray_lo - half_size, self._ray_hi + half_size
+        u = self._ray_divisors
         t1, t2 = (lo - xy) / u, (hi - xy) / u  # (8, num missing, 2)
         enter, leave = np.minimum(t1, t2).max(-1), np.maximum(t1, t2).min(-1)
-        dist = np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), np.inf).min(-1)
-
-        return dist
+        return np.where((leave > enter) & (leave > 0), np.maximum(enter, 0.0), np.inf).min(-1)
 
     def _rays(self, xy: np.ndarray, half_size: np.ndarray | float) -> np.ndarray:
         """Return the clipped and scaled boundary distances for object-centric observations.
