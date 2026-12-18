@@ -10,6 +10,23 @@ import numpy as np
 from magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_env import LongHorizonGlobalTrajectoryPlanningEnv
 
 
+def _scale_position(offset: np.ndarray) -> np.ndarray:
+    """Scale position offsets in meters by the reference distance of 0.5 m."""
+    return offset / 0.5
+
+
+def _goal_features(positions: np.ndarray, goals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Compute own goal features and other goal offsets for arrays of shape (..., num_movers, 2)."""
+    error = goals - positions
+    own = _scale_position(np.concatenate((error, np.linalg.norm(error, axis=-1, keepdims=True)), axis=-1))
+
+    # Row i lists the other movers in cyclic order, starting with mover (i + 1) mod num_movers.
+    num_movers = positions.shape[-2]
+    others = (np.arange(num_movers)[:, None] + np.arange(1, num_movers)) % num_movers
+    other_offsets = _scale_position(goals[..., others, :] - positions[..., :, None, :])
+    return own, other_offsets
+
+
 def relative_observation(
     positions: np.ndarray,
     velocities: np.ndarray,
@@ -37,14 +54,13 @@ def relative_observation(
     :return: a numpy array of shape ``(num_movers * (12 + 8 * (num_movers - 1)),)`` containing the blocks in mover order
     """
     # Observation scales [m]
-    pos_scale = 0.5  # positions, offsets and goals
     wall_scale = 0.1  # wall gaps
     pair_scale = 0.05  # gaps between movers
     margin_scale = 0.1  # stopping margins
 
-    pos, vel, goal = positions, velocities, goals
+    pos, vel = positions, velocities
     num_movers = pos.shape[0]
-    error = goal - pos
+    own_goals, other_goals = _goal_features(pos, goals)
     # gaps between the collision box and the walls at -x, +x, -y, +y (0: touching)
     wall_clearance = c_size + offset_wall
     wall_gaps = np.concatenate([pos - wall_clearance, table_size - wall_clearance - pos], axis=1)[:, [0, 2, 1, 3]]
@@ -68,8 +84,7 @@ def relative_observation(
     toward = np.maximum(vel[:, [0, 0, 1, 1]] * [-1, 1, -1, 1], 0.0)
     wall_margin = np.min(wall_gaps - toward**2 / (2 * a_max), axis=1, keepdims=True)
     parts = [
-        error / pos_scale,
-        np.linalg.norm(error, axis=1, keepdims=True) / pos_scale,
+        own_goals,
         vel / v_max,
         np.tanh(wall_gaps / wall_scale),
         np.tanh(wall_margin / margin_scale),
@@ -77,7 +92,7 @@ def relative_observation(
     ]
     for k in range(1, num_movers):
         # the k-th next mover: mover (i + k) mod num_movers seen from mover i
-        other_pos, other_vel, other_goal = (np.roll(values, -k, axis=0) for values in (pos, vel, goal))
+        other_pos, other_vel = (np.roll(values, -k, axis=0) for values in (pos, vel))
         offset, rel_vel = other_pos - pos, other_vel - vel
         # two boxes overlap if they overlap along both axes: the gap is the larger axis gap
         axis_gaps = np.abs(offset) - 2 * c_size
@@ -86,11 +101,11 @@ def relative_observation(
         # the gap after both movers brake at a_max along each axis (optimistic: the norm of the acceleration is limited)
         margin = np.max(axis_gaps - closing**2 / (4 * a_max), axis=1, keepdims=True)
         parts += [
-            offset / pos_scale,
+            _scale_position(offset),
             rel_vel / v_max,
             np.tanh(gap / pair_scale),
             np.tanh(margin / margin_scale),
-            (other_goal - pos) / pos_scale,
+            other_goals[:, k - 1],
         ]
     return np.concatenate(parts, axis=1).flatten()
 
@@ -112,8 +127,8 @@ class LongHorizonGlobalTrajectoryPlanningEnvRelative(LongHorizonGlobalTrajectory
     The previous action is the action of the last step divided by a_max, in [-1, 1] (zero after a reset).
 
     The observation's 'observation' holds the blocks of all movers in mover order; 'achieved_goal' and 'desired_goal' are
-    unchanged, so ``compute_reward()`` works as before. When relabeling goals with HER, recompute the goal-dependent
-    features in the current and next observation blocks.
+    unchanged, so ``compute_reward()`` works as before. When relabeling goals with HER, call ``relabel_observation()``
+    for both the current and next observations.
 
     Defaults (all others as in ``LongHorizonGlobalTrajectoryPlanningEnv``): 4 movers with a side length of 0.113 m and a mass
     of 0.63 kg, collision boxes of half-size 0.09 m (as benchmark B0), no reward per step (the default of -1 per step makes a
@@ -160,9 +175,9 @@ class LongHorizonGlobalTrajectoryPlanningEnvRelative(LongHorizonGlobalTrajectory
             raise ValueError('The relative observation requires a collision box of the same size for all movers.')
         self.table_size = np.array([np.max(self.x_pos_tiles) + self.tile_size[0], np.max(self.y_pos_tiles) + self.tile_size[1]])
         self.prev_action = np.zeros((self.num_movers, 2))
-        own_dim = 12
-        pair_dim = 8
-        block_dim = own_dim + pair_dim * (self.num_movers - 1)
+        self._own_dim = 12
+        self._pair_dim = 8
+        block_dim = self._own_dim + self._pair_dim * (self.num_movers - 1)
         self.observation_space = gym.spaces.Dict(
             {
                 'observation': gym.spaces.Box(low=-np.inf, high=np.inf, shape=(self.num_movers * block_dim,), dtype=np.float64),
@@ -185,6 +200,26 @@ class LongHorizonGlobalTrajectoryPlanningEnvRelative(LongHorizonGlobalTrajectory
         observation, reward, terminated, truncated, info = super().step(action)
         self.prev_action = action.reshape((self.num_movers, 2)) / self.a_max_xy
         return self._relative(observation), reward, terminated, truncated, info
+
+    def relabel_observation(self, observation: np.ndarray, achieved_goal: np.ndarray, desired_goal: np.ndarray) -> np.ndarray:
+        """Recompute the goal features of a stored relative observation or a batch of observations for HER.
+
+        :param observation: the stored observation array of shape (observation_size,) or (batch_size, observation_size)
+        :param achieved_goal: the stored mover positions of shape (2 * num_movers,) or (batch_size, 2 * num_movers)
+        :param desired_goal: the new goal positions with the same shape as ``achieved_goal``
+        :return: a copy of ``observation`` with the original shape and updated goal features
+        """
+        result = np.array(observation, copy=True, order='C')
+        block_shape = (*result.shape[:-1], self.num_movers)
+        blocks = result.reshape(*block_shape, result.shape[-1] // self.num_movers)
+        positions = achieved_goal.reshape(*block_shape, 2)
+        goals = desired_goal.reshape(*block_shape, 2)
+        own_goals, other_goals = _goal_features(positions, goals)
+
+        blocks[..., :3] = own_goals
+        pairs = blocks[..., self._own_dim :].reshape(*block_shape, self.num_movers - 1, self._pair_dim)
+        pairs[..., -2:] = other_goals
+        return result
 
     def _relative(self, observation: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         """Replace the observation's 'observation' (the velocities) with the relative observation.

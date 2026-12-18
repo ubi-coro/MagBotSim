@@ -78,9 +78,19 @@ form four rows of 36 values each.
 For a custom layout, use ``LongHorizonGlobalTrajectoryPlanningEnvRelative-v0`` and pass ``layout_tiles`` to ``gym.make()``.
 
 .. note::
-    Changing ``desired_goal`` in the replay buffer does not update the relative observation blocks.
-    When using Hindsight Experience Replay (HER), recompute the goal-dependent features in both the current
-    and next observations for each relabeled transition.
+    Changing ``desired_goal`` during Hindsight Experience Replay (HER) leaves the original goal offsets and distances
+    in ``observation``. After setting the new goals in both ``obs`` and ``next_obs``, recompute these features using
+    the mover positions stored in each observation.
+
+    .. code-block:: python
+
+        for sample in (obs, next_obs):
+            sample['observation'] = env.unwrapped.relabel_observation(
+                sample['observation'], sample['achieved_goal'], sample['desired_goal']
+            )
+
+    The method accepts a single observation or a batch and returns a copy with only the goal features updated.
+    It does not sample new goals. For a Stable-Baselines3 replay buffer example, see :ref:`her_goal_features`.
 
 Version History
 ---------------
