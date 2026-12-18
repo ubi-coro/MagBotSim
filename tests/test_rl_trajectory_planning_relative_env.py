@@ -6,7 +6,6 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-from magbotsim import register_gymnasium_envs
 from magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_relative_env import (
     LongHorizonGlobalTrajectoryPlanningEnvB0Relative,
     relative_observation,
@@ -100,8 +99,12 @@ def test_rejects_circle():
         _env(collision_params={'shape': 'circle', 'size': 0.11})
 
 
+def test_rejects_jerk_control():
+    with pytest.raises(ValueError, match='learn_jerk=False'):
+        _env(learn_jerk=True)
+
+
 def test_gymnasium_registration():
-    register_gymnasium_envs()
     env = gym.make('LongHorizonGlobalTrajectoryPlanningEnvB0Relative-v0', render_mode=None)
     assert env.spec is not None and env.spec.max_episode_steps == 250
     obs, _ = env.reset(seed=0)

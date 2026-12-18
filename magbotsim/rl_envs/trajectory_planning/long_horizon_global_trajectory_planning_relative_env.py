@@ -118,6 +118,8 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
         timeout_steps: int | None = None,
         **kwargs: Any,
     ) -> None:
+        if kwargs.get('learn_jerk', False):
+            raise ValueError('The relative observation requires learn_jerk=False.')
         if mover_params is None:
             mover_params = {'size': np.array([0.113, 0.113, 0.012]) / 2, 'mass': 0.63}
         if collision_params is None:
