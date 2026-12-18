@@ -27,6 +27,7 @@ def relative_observation(
     c_size: np.ndarray,
     a_max: float,
     v_max: float,
+    offset_wall: float = 0.0,
 ) -> np.ndarray:
     """Compute one block of values per mover, each seen from that mover (see ``LongHorizonGlobalTrajectoryPlanningEnvB0Relative``).
 
@@ -38,13 +39,15 @@ def relative_observation(
     :param c_size: a numpy array of shape (2,) containing the x and y half-size of the collision box of a mover [m]
     :param a_max: the maximum acceleration [m/s²]
     :param v_max: the maximum velocity [m/s]
+    :param offset_wall: inward offset of each wall used for wall collision detection [m]
     :return: a numpy array of shape (num_movers * (OWN_DIM + PAIR_DIM * (num_movers - 1)),), the blocks in mover order
     """
     pos, vel, goal = positions, velocities, goals
     num_movers = pos.shape[0]
     error = goal - pos
     # gaps between the collision box and the walls at -x, +x, -y, +y (0: touching)
-    wall_gaps = np.concatenate([pos - c_size, table_size - c_size - pos], axis=1)[:, [0, 2, 1, 3]]
+    wall_clearance = c_size + offset_wall
+    wall_gaps = np.concatenate([pos - wall_clearance, table_size - wall_clearance - pos], axis=1)[:, [0, 2, 1, 3]]
     # speed towards each wall and the smallest wall gap left after braking at a_max (negative: too late to stop)
     toward = np.maximum(vel[:, [0, 0, 1, 1]] * [-1, 1, -1, 1], 0.0)
     wall_margin = np.min(wall_gaps - toward**2 / (2 * a_max), axis=1, keepdims=True)
@@ -172,5 +175,6 @@ class LongHorizonGlobalTrajectoryPlanningEnvB0Relative(LongHorizonGlobalTrajecto
             c_size=self.c_size,
             a_max=self.a_max_xy,
             v_max=self.v_max_xy,
+            offset_wall=self.c_size_offset_wall,
         )
         return observation

@@ -36,6 +36,20 @@ def test_relative_observation_by_hand():
     assert np.allclose(obs[:36], expected, atol=1e-4)
 
 
+def test_wall_offset_affects_wall_gaps_and_margin_only():
+    collision_params = {'shape': 'box', 'size': np.array([0.09, 0.09]), 'offset_wall': 0.02}
+    with _env(num_movers=2, collision_params=collision_params) as env:
+        env.reset(seed=0)
+        env.reload_model(mover_start_xy_pos=np.array([[0.105, 0.36], [0.305, 0.36]]), mover_goal_xy_pos=env.goals)
+        obs, _, terminated, _, info = env.step(np.zeros(4))
+
+        assert terminated and info['wall_collision'] and not info['mover_collision']
+        # At rest, mover 0 is 5 mm inside the wall offset and 20 mm clear of mover 1.
+        block = obs['observation'].reshape(2, 20)[0]
+        np.testing.assert_allclose(block[5:10], np.tanh(np.array([-0.005, 0.745, 0.25, 0.25, -0.005]) / 0.1))
+        np.testing.assert_allclose(block[16:18], np.tanh([0.02 / 0.05, 0.02 / 0.1]))
+
+
 def test_neighbours_in_cyclic_order():
     obs = relative_observation(POS, VEL, GOAL, PREV, np.array([0.96, 0.72]), np.array([0.09, 0.09]), a_max=10.0, v_max=2.0)
     blocks = obs.reshape(4, 36)
