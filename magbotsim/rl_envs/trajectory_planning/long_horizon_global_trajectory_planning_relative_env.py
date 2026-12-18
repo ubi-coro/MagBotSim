@@ -112,7 +112,8 @@ class LongHorizonGlobalTrajectoryPlanningEnvRelative(LongHorizonGlobalTrajectory
     The previous action is the action of the last step divided by a_max, in [-1, 1] (zero after a reset).
 
     The observation's 'observation' holds the blocks of all movers in mover order; 'achieved_goal' and 'desired_goal' are
-    unchanged, so ``compute_reward()`` works as before. The blocks contain the goals, so relabeling goals (HER) is not valid.
+    unchanged, so ``compute_reward()`` works as before. When relabeling goals with HER, recompute the goal-dependent
+    features in the current and next observation blocks.
 
     Defaults (all others as in ``LongHorizonGlobalTrajectoryPlanningEnv``): 4 movers with a side length of 0.113 m and a mass
     of 0.63 kg, collision boxes of half-size 0.09 m (as benchmark B0), no reward per step (the default of -1 per step makes a
